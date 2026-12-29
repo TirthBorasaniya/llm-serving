@@ -1,0 +1,324 @@
+{
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "read_file",
+    "description": "Read a text file.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Path of the file"
+      },
+      "offset": {
+       "type": "integer",
+       "description": "First line to read"
+      },
+      "limit": {
+       "type": "integer",
+       "description": "Number of lines to read"
+      }
+     },
+     "required": [
+      "path"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "write_file",
+    "description": "Create a file or replace all of it.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Path of the file"
+      },
+      "text": {
+       "type": "string",
+       "description": "The whole content"
+      }
+     },
+     "required": [
+      "path",
+      "text"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "edit_file",
+    "description": "Replace a piece of text in a file.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Path of the file"
+      },
+      "old": {
+       "type": "string",
+       "description": "Text to replace, exactly as it is in the file"
+      },
+      "new": {
+       "type": "string",
+       "description": "Text to put there"
+      },
+      "all": {
+       "type": "boolean",
+       "description": "Replace every occurrence"
+      }
+     },
+     "required": [
+      "path",
+      "old",
+      "new"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "search",
+    "description": "Search in the files of the project.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "query": {
+       "type": "string",
+       "description": "What to look for"
+      },
+      "recursive": {
+       "type": "boolean",
+       "description": "Look into subfolders"
+      },
+      "options": {
+       "type": "object",
+       "description": "How to search",
+       "properties": {
+        "globs": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         },
+         "description": "Names of files, such as *.go"
+        },
+        "regex": {
+         "type": "boolean",
+         "description": "The query is a regular expression"
+        },
+        "context": {
+         "type": "integer",
+         "description": "Lines to show around a match"
+        }
+       }
+      }
+     },
+     "required": [
+      "query"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "run",
+    "description": "Run a command in a shell.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "command": {
+       "type": "string",
+       "description": "The command"
+      },
+      "timeout": {
+       "type": "number",
+       "description": "Seconds after which it is stopped"
+      }
+     },
+     "required": [
+      "command"
+     ]
+    }
+   }
+  }
+ ],
+ "cases": [
+  {
+   "name": "read",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a coding agent. Use the tools to do what the user asks. Say in one short sentence what you do, then call the tool."
+    },
+    {
+     "role": "user",
+     "content": "Show me the first 40 lines of src/main.py."
+    }
+   ],
+   "answer": "I'll read the start of the file.\n\n<tool_call>\n<function=read_file>\n<parameter=path>\nsrc/main.py\n</parameter>\n<parameter=limit>\n40\n</parameter>\n</function>\n</tool_call>"
+  },
+  {
+   "name": "write",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a coding agent. Use the tools to do what the user asks. Say in one short sentence what you do, then call the tool."
+    },
+    {
+     "role": "user",
+     "content": "Create notes/größe.md with exactly this text:\n\n# Plan \"A\"\n\n- if a < b && c > d, use </b> tags: 𠮷野家\n- the path is C:\\temp\\new\n\tThis line starts with a tab.\n"
+    }
+   ],
+   "answer": "<tool_call>\n<function=write_file>\n<parameter=path>\nnotes/größe.md\n</parameter>\n<parameter=text>\n# Plan \"A\"\n\n- if a < b && c > d, use </b> tags: 𠮷野家\n- the path is C:\\temp\\new\n\tThis line starts with a tab.\n\n</parameter>\n</function>\n</tool_call>"
+  },
+  {
+   "name": "edit",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a coding agent. Use the tools to do what the user asks. Say in one short sentence what you do, then call the tool."
+    },
+    {
+     "role": "user",
+     "content": "In app/net.py, change the timeout from 30 to 60 in this function:\n\ndef connect(host):\n    timeout = 30\n    return Socket(host, timeout)"
+    }
+   ],
+   "answer": "I'll change the timeout.\n\n<tool_call>\n<function=edit_file>\n<parameter=path>\napp/net.py\n</parameter>\n<parameter=old>\ndef connect(host):\n    timeout = 30\n    return Socket(host, timeout)\n</parameter>\n<parameter=new>\ndef connect(host):\n    timeout = 60\n    return Socket(host, timeout)\n</parameter>\n<parameter=all>\nfalse\n</parameter>\n</function>\n</tool_call>"
+  },
+  {
+   "name": "two",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a coding agent. Use the tools to do what the user asks. Say in one short sentence what you do, then call the tool."
+    },
+    {
+     "role": "user",
+     "content": "Read a.py and b.py. Make both calls at once."
+    }
+   ],
+   "answer": "I'll read both files.\n\n<tool_call>\n<function=read_file>\n<parameter=path>\na.py\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=read_file>\n<parameter=path>\nb.py\n</parameter>\n</function>\n</tool_call>"
+  },
+  {
+   "name": "search",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a coding agent. Use the tools to do what the user asks. Say in one short sentence what you do, then call the tool."
+    },
+    {
+     "role": "user",
+     "content": "Find the text TODO in all Go and Python files, also in subfolders, with 2 lines around each match. It is not a regular expression."
+    }
+   ],
+   "answer": "I'll search for it.\n<tool_call>\n<function=search>\n<parameter=query>\nTODO\n</parameter>\n<parameter=recursive>\ntrue\n</parameter>\n<parameter=options>\n{\"globs\": [\"*.go\", \"*.py\"], \"regex\": false, \"context\": 2}\n</parameter>\n</function>\n</tool_call>"
+  },
+  {
+   "name": "run",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a coding agent. Use the tools to do what the user asks. Say in one short sentence what you do, then call the tool."
+    },
+    {
+     "role": "user",
+     "content": "Count the lines with a < sign in all Python files under src, with one shell command. Stop it after 2.5 seconds."
+    }
+   ],
+   "answer": "I'll count them.\n\n<tool_call>\n<function=run>\n<parameter=command>\nfind src -name '*.py' -print0 | xargs -0 grep -c '<' | awk -F: '{ n += $2 } END { print n }'\n</parameter>\n<parameter=timeout>\n2.5\n</parameter>\n</function>\n</tool_call>"
+  },
+  {
+   "name": "later",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a coding agent. Use the tools to do what the user asks. Say in one short sentence what you do, then call the tool."
+    },
+    {
+     "role": "user",
+     "content": "What does greet.py print?"
+    },
+    {
+     "role": "assistant",
+     "content": "I'll look.",
+     "tool_calls": [
+      {
+       "id": "call-1",
+       "type": "function",
+       "function": {
+        "name": "read_file",
+        "arguments": "{\"path\": \"greet.py\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "call-1",
+     "content": "print(\"Hello\")\n"
+    },
+    {
+     "role": "assistant",
+     "content": "It prints Hello."
+    },
+    {
+     "role": "user",
+     "content": "Make it print 'Hello, world' instead."
+    }
+   ],
+   "answer": "I'll change the text.\n\n<tool_call>\n<function=edit_file>\n<parameter=path>\ngreet.py\n</parameter>\n<parameter=old>\nprint(\"Hello\")\n</parameter>\n<parameter=new>\nprint(\"Hello, world\")\n</parameter>\n</function>\n</tool_call>"
+  },
+  {
+   "name": "markup",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a coding agent. Use the tools to do what the user asks. Say in one short sentence what you do, then call the tool."
+    },
+    {
+     "role": "user",
+     "content": "Write docs/tools.md with one line that says: a value ends with </parameter>, and a call ends with </function>."
+    }
+   ],
+   "answer": "I'll write the line.\n\n<tool_call>\n<function=write_file>\n<parameter=path>\ndocs/tools.md\n</parameter>\n<parameter=text>\nA value ends with </parameter>, and a call ends with </function>.\n\n</parameter>\n</function>\n</tool_call>"
+  },
+  {
+   "name": "text",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a coding agent. Use the tools to do what the user asks. Say in one short sentence what you do, then call the tool."
+    },
+    {
+     "role": "user",
+     "content": "Use no tool. What does a < b && b > c mean, and how is it written in HTML?"
+    }
+   ],
+   "answer": "It is true if b is larger than a and also larger than c. In HTML, the signs < and & have to be written as &lt; and &amp;, because <b> would start a tag. A > can stay as it is."
+  },
+  {
+   "name": "long",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a coding agent. Use the tools to do what the user asks. Say in one short sentence what you do, then call the tool."
+    },
+    {
+     "role": "user",
+     "content": "Write the file cache.py. It has a class Cache that keeps the values that were used last, with a docstring for every method, and at least 12 test functions for pytest in the same file."
+    }
+   ],
+   "answer": "I'll write the module with its tests.\n\n<tool_call>\n<function=write_file>\n<parameter=path>\ncache.py\n</parameter>\n<parameter=text>\n\"\"\"A cache that forgets what was not used for the longest time.\"\"\"\n\nfrom collections import OrderedDict\n\n\nclass Cache:\n    \"\"\"Keeps at most size values. Reading a value makes it the newest.\"\"\"\n\n    def __init__(self, size):\n        if size < 1:\n            raise ValueError(f\"size is {size}, but it has to be > 0\")\n        self.size = size\n        self.values = OrderedDict()\n\n    def __len__(self):\n        return len(self.values)\n\n    def get(self, key, default=None):\n        if key not in self.values:\n            return default\n        self.values.move_to_end(key)\n        return self.values[key]\n\n    def put(self, key, value):\n        self.values[key] = value\n        self.values.move_to_end(key)\n        while len(self.values) > self.size:\n            self.values.popitem(last=False)\n\n\ndef test_small():\n    cache = Cache(size=2)\n    for key in range(3):\n        cache.put(key, key * 7)\n    assert len(cache) == min(3, 2)\n    assert cache.get(2) == 14, \"the last key is kept\"\n\ndef test_full():\n    cache = Cache(size=8)\n    for key in range(8):\n        cache.put(key, key * 3)\n    assert len(cache) == min(8, 8)\n    assert cache.get(7) == 21, \"the last key is kept\"\n\ndef test_one():\n    cache = Cache(size=1)\n    for key in range(5):\n        cache.put(key, key * 2)\n    assert len(cache) == min(5, 1)\n    assert cache.get(4) == 8, \"the last key is kept\"\n\ndef test_large():\n    cache = Cache(size=64)\n    for key in range(10):\n        cache.put(key, key * 5)\n    assert len(cache) == min(10, 64)\n    assert cache.get(9) == 45, \"the last key is kept\"\n\ndef test_many():\n    cache = Cache(size=16)\n    for key in range(99):\n        cache.put(key, key * 11)\n    assert len(cache) == min(99, 16)\n    assert cache.get(98) == 1078, \"the last key is kept\"\n\ndef test_two():\n    cache = Cache(size=2)\n    for key in range(2):\n        cache.put(key, key * 13)\n    assert len(cache) == min(2, 2)\n    assert cache.get(1) == 13, \"the last key is kept\"\n\n</parameter>\n</function>\n</tool_call>"
+  }
+ ]
+}
