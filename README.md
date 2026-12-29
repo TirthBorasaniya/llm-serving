@@ -2,60 +2,111 @@
 
 [![CI](https://github.com/TirthBorasaniya/llm-serving/actions/workflows/ci.yml/badge.svg)](https://github.com/TirthBorasaniya/llm-serving/actions/workflows/ci.yml)
 
-Passes the answers of vLLM servers on to coding agents and other clients. If a server dies in the middle of an answer,
-another one continues it from the last token. The client gets one unbroken answer, even if the server died within a tool
-call.
+A gateway between coding agents and the vLLM servers of a company. It knows every team by its key, gives it a daily
+budget and a fair share of the servers, and keeps a conversation on the server that has it in the cache. If a server
+dies in the middle of an answer, another one continues it from the last token, even within a tool call. The client gets
+one unbroken answer.
 
-**Status: the first part of a gateway.** This is a Go package with its tests, not a program to install yet. Routing,
-budgets for teams, and fair sharing are not there. It has been tested with recorded answers and with vLLM's own server
-code, but not yet with a real model on a GPU.
+**Status: it works in tests, and nobody uses it yet.** It has been tested with recorded answers and with vLLM's own server
+code, but not yet with a real model on a GPU. How fast and how fair it is under load has not been measured. It runs as one
+program. Kubernetes, scaling, and metrics are not there.
 
-## The problem
+## What happens to a request
+
+```mermaid
+flowchart LR
+    agent --> key["key<br>which team?"]
+    key --> budget["budget<br>is anything left today?"]
+    budget --> turn["turn<br>which team is next?"]
+    turn --> server["server<br>who has the session?"]
+    server --> relay["relay<br>pass the answer on"]
+    relay -- "the server died" --> turn
+    relay --> count["count<br>what has it taken?"]
+```
+
+- **Turns.** The team that has had the least work for its weight goes next. Work is what a GPU has to do: a token of the
+  prompt that it has to read counts 1, one from the cache nearly nothing, and a written one several times as much. Room
+  that nobody else wants goes to whoever asks.
+- **Servers.** A server only gets as many answers and tokens as fit into it. All other requests wait in the gateway.
+- **Sessions.** A request goes to the server that has its conversation in the cache. If that one is full, the request
+  waits for it as long as another server would need to read the conversation again, and then moves.
+- **Budgets** count the same work, per day in UTC. A team without anything left gets status 429 until midnight. A running
+  answer is never stopped for it.
+
+## When a server dies
+
+| Request | What happens to it |
+|---|---|
+| Its answer was running | It waits for another server, before all other requests of its team, and is not counted again. That server goes on after the last token. |
+| It was waiting | It keeps its place, because it did not belong to a server yet. Its session moves if it was on the dead server. |
+| It comes later | It goes to other servers. The dead one gets nothing until it has passed a check. If answers fail again after that, it is left alone for longer every time. |
+| No server is left | It waits up to a minute for one to come back. Then a waiting request gets status 503, and a running answer ends with an error. |
+| Three servers died with it | It ends with an error, because it may be the reason. |
+
+While the rest of an answer waits, the client gets a comment every five seconds. Clients skip comments, but the connection
+stays open.
+
+## Run it
+
+```bash
+go build ./cmd/gateway
+./gateway -new-key                      # a key for a team, and the hash of it for the configuration
+cp gateway.example.json gateway.json    # servers, teams, and limits
+./gateway -config gateway.json
+```
+
+Agents use `http://<gateway>:8080/v1` as the address of the API. They can name their conversation in the header
+`X-Session-ID`. Otherwise it is recognized by its beginning.
+
+All servers need the same model and the same options, and vLLM 0.32 or newer:
+
+```bash
+vllm serve <model> --enable-scale-out --enable-prompt-tokens-details --enable-auto-tool-choice --tool-call-parser <parser>
+```
+
+The first option switches on the endpoints that continue an answer. The second one tells how much came from the cache.
+
+## How an answer is continued
 
 Most answers of a coding agent end with a tool call. The model writes it as text, and a parser in vLLM turns that text
 into a name and arguments while it streams. If another server continues the answer, its parser starts from nothing. It
 sees the second half of a call and takes it for ordinary text. The agent gets a broken call and a line of markup.
 
-## How it works
-
 ```mermaid
 sequenceDiagram
     participant C as client
-    participant R as relay
+    participant G as gateway
     participant A as server 1
     participant B as server 2
-    C->>R: chat request
-    R->>A: the same request, and the tokens, please
-    A-->>R: text, pieces of a call, and their tokens
-    R-->>C: text and pieces of a call
+    C->>G: chat request
+    G->>A: the same request, and the tokens, please
+    A-->>G: text, pieces of a call, and their tokens
+    G-->>C: text and pieces of a call
     Note over A: dies
-    R->>B: render: which settings belong to this request?
-    R->>B: generate: go on after exactly these tokens
-    B-->>R: new tokens
-    R->>B: derender: parse the old and the new tokens together
-    B-->>R: the whole answer so far
-    R-->>C: what the client does not have yet
+    G->>B: render: which settings belong to this request?
+    G->>B: generate: go on after exactly these tokens
+    B-->>G: new tokens
+    G->>B: derender: parse the old and the new tokens together
+    B-->>G: the whole answer so far
+    G-->>C: what the client does not have yet
 ```
 
-The relay does not know how a model writes its calls. It keeps the tokens and lets vLLM do the parsing, so it works for
+The gateway does not know how a model writes its calls. It keeps the tokens and lets vLLM do the parsing, so it works for
 every format that vLLM can read. Before it sends anything, it checks that the parsed answer begins with what the client
 already has. As long as no server dies, events pass through as they are.
 
 [DECISIONS.md](DECISIONS.md) has the reasons, the alternatives, and the traps on the way.
 
-## What it needs
-
-- vLLM 0.32 or newer with `--enable-scale-out`, which switches the three endpoints on.
-- The same model and the same options on all servers.
-
 ## What it does not do
 
 - **Enforced formats** are not continued: a JSON schema, tools with `strict`, or a forced tool call. vLLM enforces a
-  format from the first token of a request on, so it cannot start in the middle.
-- The same is true for several answers at once, probabilities, stop words, and beam search.
-- If the relay itself dies, its answers are lost.
-
-In all of these cases the client gets an error, and never an answer that only looks complete.
+  format from the first token of a request on, so it cannot start in the middle. The same is true for several answers at
+  once, probabilities, stop words, and beam search. The client gets an error, and never an answer that only looks complete.
+- **Only one gateway can run.** Budgets and turns are in its memory. They start again with it, and a second one would not
+  know them. If the gateway dies, its answers are lost.
+- **Nothing is measured yet.** What a server can hold and what a token counts are estimates, to be replaced by numbers
+  from the GPU.
+- It only answers chat requests. It has no priorities within a team.
 
 ## Tests
 
@@ -65,11 +116,12 @@ go test ./...
 
 The tests need no GPU and no vLLM. A fake server replays recordings of vLLM's own server and refuses every request that
 does not fit them. Every recorded answer is broken after every event, in six ways: the connection is reset, it closes too
-early, it breaks within an event, the server reports an error, it aborts the answer, or it falls silent.
+early, it breaks within an event, the server reports an error, it aborts the answer, or it falls silent. The queue is
+tested on a clock of its own, with servers that die and come back while hundreds of requests wait.
 
-`cutcheck` does the same with real servers. It also breaks answers twice, kills a server while it is writing, and compares
-every answer with the second parser that vLLM has for answers that do not stream. As a control, it continues answers the
-simple way, from their text.
+`cutcheck` breaks the answers of real servers. It also breaks answers twice, kills a server while it is writing, and
+compares every answer with the second parser that vLLM has for answers that do not stream. As a control, it continues
+answers the simple way, from their text.
 
 **With vLLM's own server code, without a GPU.** [serve.py](scripts/scripted_vllm/serve.py) runs the complete API server
 of vLLM with a script in place of the model:

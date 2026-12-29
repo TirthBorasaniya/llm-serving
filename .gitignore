@@ -1,6 +1,8 @@
 # Built programs
 /bin/
 /cutcheck
+/gateway
+/gateway.json
 
 # What a job on a cluster leaves
 cut-answers-*.json

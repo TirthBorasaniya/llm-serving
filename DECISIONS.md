@@ -68,9 +68,9 @@
 
 - **Context.** A request can be the reason why a server dies. If it is passed on after every death, it takes down one
   server after the other.
-- **Decision.** The relay does not look for servers itself. It tries only the ones it is given.
+- **Decision.** An answer that has lost three servers gets no other one.
 - **Alternatives.** Trying until an answer is complete.
-- **Consequences.** After the last server, the client gets an error.
+- **Consequences.** The client gets an error, also if the three servers died for another reason.
 
 ## 8. Test with recordings and with vLLM's own code
 
@@ -81,3 +81,74 @@
   say how it treats tokens and continued answers.
 - **Consequences.** The tests run anywhere in seconds. A new version of vLLM needs new recordings. Only a real model
   shows whether an answer that is continued from its tokens makes sense, which is what the job for a GPU is for.
+
+## 9. Requests wait in the gateway, not in the servers
+
+- **Context.** vLLM has a queue of its own and works through it in the order in which requests come. A team that sends a
+  lot fills it for everybody, and what waits there is lost when the server dies.
+- **Decision.** A server only gets what fits into it, a number of answers and a number of tokens. Everything else waits in
+  the gateway and gets a server at the last moment.
+- **Alternatives.** Priorities could put the queue of vLLM into another order, but every server would only know its own
+  requests.
+- **Consequences.** Both numbers depend on the GPU and the model. If they are too small, the GPU is idle. If they are too
+  large, the queue moves back into the server. They are estimates until they are measured.
+
+## 10. Turns go by work, not by requests
+
+- **Context.** The requests of agents differ a lot. Most tokens of a prompt come from the cache and cost nearly nothing.
+  A written token costs several times as much as one that is read.
+- **Decision.** Every team has a count of its work, divided by its weight, and the lowest one goes next. An estimate is
+  counted when a request gets its turn, and corrected when the answer has ended. A team that was idle starts where the
+  others are, so nobody saves up turns.
+- **Alternatives.** A limit of requests per team leaves servers idle while others wait. Counting all tokens alike makes
+  teams pay for work that the cache has saved.
+- **Consequences.** A team that comes late waits until a running answer has ended, because none is stopped for it. Tokens
+  from the cache have to count something. They need no work, but they take up room, and a team could fill a server with
+  them for free.
+
+## 11. A server is kept for the request that comes first
+
+- **Context.** A large request rarely fits. If smaller ones may go ahead whenever they fit, it waits forever.
+- **Decision.** If the first request in line does not fit into its server, nobody else gets that server until it does.
+- **Alternatives.** Letting others go ahead for a certain time would use the server better, and needs one more number.
+- **Consequences.** Some room is idle until a few answers have ended.
+
+## 12. A session waits for its server as long as moving would cost
+
+- **Context.** If a conversation moves, the new server has to read all of it. If it stays, it may have to wait.
+- **Decision.** It waits as long as another server would need to read it again, and then moves. Whatever would have been
+  right, this takes at most twice as long.
+- **Alternatives.** A fixed time is too long for short conversations and too short for long ones. Always staying makes one
+  busy server a problem for all of its sessions.
+- **Consequences.** The gateway has to know how fast a server reads, and it can only estimate what a server still has.
+
+## 13. After a death, running answers go first, but only in their own team
+
+- **Context.** The answers of a dead server have to read their prompts again somewhere else, all at once. If they go
+  straight to the other servers, everybody has to wait for that.
+- **Decision.** They go back into the queue, ahead of all other requests of their team, and are not counted again. Which
+  team is next is still decided by the work.
+- **Alternatives.** Going ahead of all teams would be better for these clients, and worse for everybody else.
+- **Consequences.** If a team has had a lot already, its clients can wait for the rest of an answer. They get a comment
+  every five seconds, so that nobody on the way closes the connection.
+
+## 14. A failed answer is a doubt, a failed check is a death
+
+- **Context.** A single answer can fail on a healthy server, and a busy server can be late for a check. If it is given up
+  too early, all of its answers start again somewhere else. If too late, more requests run into it.
+- **Decision.** When an answer fails, its server gets nothing new until it has passed a check, which happens at once.
+  Without a failed answer, only three missed checks in a row count as a death. Answers that still move are not stopped. A
+  server that passes its checks and still fails gets a break of four seconds, then eight, up to a minute.
+- **Alternatives.** Trusting only checks misses a server whose engine hangs. Trusting only answers needs victims.
+- **Consequences.** A computer without power is noticed after about ten seconds.
+
+## 15. A budget counts work and is kept in memory
+
+- **Context.** A budget should limit what a team costs. The number of tokens does not say that, because most of them come
+  from the cache.
+- **Decision.** Budgets count the same work as the turns. A request is accepted as long as anything is left, and an answer
+  is never stopped. The counts are in the memory of the gateway.
+- **Alternatives.** A database such as Redis would survive a restart and could serve several gateways. For a single one,
+  it would be one more thing that can fail.
+- **Consequences.** The last answers of a day can go over the budget. A restart begins a new count, and a second gateway
+  needs a shared one first.
