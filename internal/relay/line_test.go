@@ -186,7 +186,7 @@ func (l *leaving) WriteString(text string) (int, error) { return l.Write([]byte(
 // If it is the client that has left, the server has not failed.
 func TestClientLeavingIsNoFailure(t *testing.T) {
 	s := start(t)
-	for _, first := range []string{s.good, s.broken + cut.Path(cut.Chat, cut.Reset, 10)} {
+	for _, first := range []string{s.good, s.broken + cut.Path(cut.Chat, cut.Close, 10)} {
 		q, err := newRequest(find(t, "read").Request)
 		if err != nil {
 			t.Fatal(err)

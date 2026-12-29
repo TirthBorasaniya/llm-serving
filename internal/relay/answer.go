@@ -88,13 +88,14 @@ func (a *answer) pass(chunk *vllm.Chunk, event []byte) error {
 	if a.prompt == nil {
 		a.id, a.created, a.model, a.prompt = chunk.ID, chunk.Created, chunk.Model, chunk.PromptTokenIDs
 	}
+	ended := 0
 	for _, choice := range chunk.Choices {
 		a.blind = a.blind || len(choice.TokenIDs) == 0 && choice.Delta.Role == "" && !choice.Delta.Empty()
 		a.tokens = append(a.tokens, choice.TokenIDs...)
 		a.sent.Add(&choice.Delta)
 		if choice.FinishReason != "" {
 			a.finish = choice.FinishReason
-			a.finished++
+			ended++
 		}
 	}
 	a.shown = len(a.tokens)
@@ -111,7 +112,12 @@ func (a *answer) pass(chunk *vllm.Chunk, event []byte) error {
 	if err != nil || visible == nil {
 		return err
 	}
-	return a.send(visible)
+	if err := a.send(visible); err != nil {
+		return err
+	}
+	// Only now does the client have it.
+	a.finished += ended
+	return nil
 }
 
 // take remembers the tokens of an event that another server has sent. They still have to be parsed.
@@ -167,16 +173,19 @@ func (a *answer) add(parsed *vllm.Choice) error {
 	}
 	a.sent.Add(&rest)
 	a.shown = len(a.tokens)
-	if finish != nil {
-		a.finished++
-	}
 	chunk := a.chunk([]any{map[string]any{
 		"index": 0, "delta": &rest, "logprobs": nil, "finish_reason": finish, "token_ids": tokens,
 	}})
 	if a.request.everyUsage {
 		chunk["usage"] = a.total()
 	}
-	return a.send(encode(chunk))
+	if err := a.send(encode(chunk)); err != nil {
+		return err
+	}
+	if finish != nil {
+		a.finished++
+	}
+	return nil
 }
 
 func (a *answer) chunk(choices []any) map[string]any {
