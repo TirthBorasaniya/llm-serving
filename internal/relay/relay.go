@@ -30,11 +30,13 @@ type Relay struct {
 	client *vllm.Client
 	log    *slog.Logger
 	beat   time.Duration // how often a client that waits for the rest of its answer gets a sign of life
+	// How long a client can take to accept something. It has a place on a server all the time.
+	patience time.Duration
 }
 
 // New returns a Relay.
 func New(client *vllm.Client, log *slog.Logger) *Relay {
-	return &Relay{client, log, 5 * time.Second}
+	return &Relay{client, log, 5 * time.Second, 30 * time.Second}
 }
 
 // Through returns a handler for chat requests that tries these servers for every answer, in this order, each one once.
@@ -57,7 +59,7 @@ func (f final) Unwrap() error { return f.error }
 // Answer gets the answer to a request from the servers in line and passes it on. It returns what that has taken. Errors
 // of writing to the client are not reported to anybody, because it is the client that has left.
 func (r *Relay) Answer(ctx context.Context, w http.ResponseWriter, q *Request, line Line) Used {
-	a := &answer{request: q, w: w}
+	a := &answer{request: q, w: w, patience: r.patience}
 	for {
 		turn, err := r.wait(ctx, a, line)
 		if err == nil {

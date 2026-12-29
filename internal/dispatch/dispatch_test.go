@@ -446,6 +446,19 @@ func TestAnswerThatKillsServers(t *testing.T) {
 	})
 }
 
+func TestCloseGivesTheServerBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := start(settings, []string{"a"}, map[string]float64{"x": 1})
+		for range 3 {
+			ticket := d.Enter("x", "s", 4)
+			if _, err := ticket.Next(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			ticket.Close(relay.Used{})
+		}
+	})
+}
+
 func TestWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := settings

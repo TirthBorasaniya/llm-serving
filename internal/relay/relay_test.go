@@ -157,6 +157,20 @@ func (s *servers) slow(t *testing.T) string {
 	return server.URL
 }
 
+// endless starts a server that never stops writing.
+func (s *servers) endless(t *testing.T) string {
+	t.Helper()
+	event := fmt.Sprintf(`data: {"id": "x", "prompt_token_ids": [1], "choices": [{"delta": {"content": %q}, "token_ids": [1]}]}`, strings.Repeat("x", 10_000))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for r.Context().Err() == nil {
+			fmt.Fprintf(w, "%s\n\n", event)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
 type slowly struct{ http.ResponseWriter }
 
 func (s slowly) FlushError() error {

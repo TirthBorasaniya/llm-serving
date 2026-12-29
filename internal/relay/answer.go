@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"sync/atomic"
+	"time"
 
 	"github.com/TirthBorasaniya/llm-serving/internal/vllm"
 )
@@ -16,6 +17,8 @@ type answer struct {
 	request *Request
 	w       http.ResponseWriter
 	begun   bool // the client has got something
+
+	patience time.Duration // with the client
 
 	id      string
 	created int64
@@ -234,10 +237,7 @@ func (a *answer) beat() error {
 	if !a.begun {
 		return nil
 	}
-	if _, err := io.WriteString(a.w, ": waiting\n\n"); err != nil {
-		return err
-	}
-	return http.NewResponseController(a.w).Flush()
+	return a.write(": waiting\n\n")
 }
 
 func (a *answer) send(event []byte) error {
@@ -246,10 +246,24 @@ func (a *answer) send(event []byte) error {
 		a.w.Header().Set("Cache-Control", "no-cache")
 		a.begun = true
 	}
-	if _, err := fmt.Fprintf(a.w, "data: %s\n\n", event); err != nil {
-		return err
+	return a.write("data: " + string(event) + "\n\n")
+}
+
+// write sends something to the client at once. If that fails, it is the client that has left, and not the server.
+func (a *answer) write(text string) error {
+	control := http.NewResponseController(a.w)
+	if a.patience > 0 {
+		// Where there is no such limit, there is no slow client either.
+		_ = control.SetWriteDeadline(time.Now().Add(a.patience))
 	}
-	return http.NewResponseController(a.w).Flush()
+	_, err := io.WriteString(a.w, text)
+	if err == nil {
+		err = control.Flush()
+	}
+	if err != nil {
+		return final{err}
+	}
+	return nil
 }
 
 // problem describes an error the way vLLM does.

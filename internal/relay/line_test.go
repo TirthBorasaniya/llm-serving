@@ -167,3 +167,63 @@ func TestServerIsGone(t *testing.T) {
 		t.Errorf("a moving answer was given up: %+v", used)
 	}
 }
+
+// leaving is a client whose connection breaks after some writes.
+type leaving struct {
+	*httptest.ResponseRecorder
+	left int
+}
+
+func (l *leaving) Write(data []byte) (int, error) {
+	if l.left--; l.left < 0 {
+		return 0, io.ErrClosedPipe
+	}
+	return l.ResponseRecorder.Write(data)
+}
+
+func (l *leaving) WriteString(text string) (int, error) { return l.Write([]byte(text)) }
+
+// If it is the client that has left, the server has not failed.
+func TestClientLeavingIsNoFailure(t *testing.T) {
+	s := start(t)
+	for _, first := range []string{s.good, s.broken + cut.Path(cut.Chat, cut.Reset, 10)} {
+		q, err := newRequest(find(t, "read").Request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		line := &script{turns: []func(context.Context) (Turn, error){at(first), at(s.good)}}
+		used := New(normal, slog.New(slog.DiscardHandler)).Answer(t.Context(), &leaving{httptest.NewRecorder(), 10}, q, line)
+		if used.Complete || line.failed[len(line.failed)-1] {
+			t.Errorf("used %+v, failed %v", used, line.failed)
+		}
+	}
+}
+
+// A client that does not read any more gives its server back after a while.
+func TestClientDoesNotRead(t *testing.T) {
+	s := start(t)
+	r := New(normal, slog.New(slog.DiscardHandler))
+	r.patience = 50 * time.Millisecond
+	ended := make(chan Used, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		q, err := ReadRequest(w, req)
+		if err != nil {
+			t.Error(err)
+		}
+		ended <- r.Answer(req.Context(), w, q, &list{[]string{s.endless(t)}})
+	}))
+	defer server.Close()
+	response, err := http.Post(server.URL, "application/json", strings.NewReader(`{"stream": true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	select {
+	case used := <-ended:
+		if used.Complete {
+			t.Error("the answer is said to be complete")
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the relay still writes")
+	}
+}

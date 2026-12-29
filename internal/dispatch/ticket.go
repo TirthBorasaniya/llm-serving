@@ -146,10 +146,13 @@ func (t *Ticket) stopTimer() {
 
 // Leave gives the server back. If it has failed, it gets nothing new until it has passed a check.
 func (t *Ticket) Leave(failed bool) {
-	d := t.d
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	s := t.server
+	t.d.mu.Lock()
+	defer t.d.mu.Unlock()
+	t.leave(failed)
+}
+
+func (t *Ticket) leave(failed bool) {
+	d, s := t.d, t.server
 	t.server = nil
 	s.answers--
 	s.tokens -= t.tokens()
@@ -176,6 +179,10 @@ func (t *Ticket) Close(used relay.Used) float64 {
 	defer d.mu.Unlock()
 	if !t.paid {
 		return 0
+	}
+	if t.server != nil {
+		// Something went wrong in the middle of the answer. The server must not lose this place forever.
+		t.leave(false)
 	}
 	prompt, cached := used.Prompt, used.Cached
 	if prompt < 0 {
