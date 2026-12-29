@@ -1,0 +1,26 @@
+{
+  "listen": ":8080",
+  "servers": ["http://vllm-0:8000", "http://vllm-1:8000"],
+  "teams": [
+    {
+      "name": "search",
+      "key_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "weight": 2,
+      "daily_tokens": 500000000
+    },
+    {
+      "name": "batch",
+      "key_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    }
+  ],
+  "server": {"answers": 32, "tokens": 1000000, "read_tokens_per_second": 28000},
+  "count": {"cached": 0.05, "written": 7.5},
+  "limits": {
+    "wait_seconds": 60,
+    "waiting_per_team": 200,
+    "servers_per_answer": 3,
+    "start_seconds": 120,
+    "quiet_seconds": 15,
+    "stop_seconds": 120
+  }
+}
