@@ -1,0 +1,27 @@
+# Built programs
+/bin/
+/cutcheck
+
+# What a job on a cluster leaves
+cut-answers-*.json
+cut-answers-*.log
+cut-answers-*.tar.gz
+
+# Models and packages are downloaded, never committed
+*.safetensors
+/models/
+
+# Secrets
+.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+
+# Go
+*.test
+*.out
+coverage.*
