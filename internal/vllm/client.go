@@ -57,7 +57,18 @@ type Chunk struct {
 	Model          string          `json:"model"`
 	Choices        []Choice        `json:"choices"`
 	PromptTokenIDs []int           `json:"prompt_token_ids"`
+	Usage          *Usage          `json:"usage"`
 	Error          json.RawMessage `json:"error"`
+}
+
+// Usage is how many tokens an answer has taken.
+type Usage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	// Details is only there if the server runs with --enable-prompt-tokens-details.
+	Details *struct {
+		CachedTokens *int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
 }
 
 // Choice is one of the answers in a Chunk.

@@ -271,7 +271,7 @@ func run() error {
 func (c *checker) front(first, second string) http.Handler {
 	quiet := slog.New(slog.DiscardHandler)
 	serve := func(w http.ResponseWriter, r *http.Request, servers ...string) {
-		relay.New(servers, c.client, quiet).ServeHTTP(w, r)
+		relay.New(c.client, quiet).Through(servers...).ServeHTTP(w, r)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/once/{mode}/{after}/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {

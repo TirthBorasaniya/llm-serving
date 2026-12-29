@@ -8,8 +8,8 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -19,23 +19,34 @@ import (
 )
 
 const (
-	maxRequest = 64 << 20
 	// Parsing starts at the first token every time. So that it stays cheap for the server, there is a pause of at least
 	// pause between two times, and of idle times as long as the last one took.
 	pause = 100 * time.Millisecond
 	idle  = 10
 )
 
-// Relay is an HTTP handler for chat requests.
+// Relay passes answers on.
 type Relay struct {
-	servers []string
-	client  *vllm.Client
-	log     *slog.Logger
+	client *vllm.Client
+	log    *slog.Logger
+	beat   time.Duration // how often a client that waits for the rest of its answer gets a sign of life
 }
 
-// New returns a Relay that tries the servers in this order. Each one is a base URL.
-func New(servers []string, client *vllm.Client, log *slog.Logger) *Relay {
-	return &Relay{servers, client, log}
+// New returns a Relay.
+func New(client *vllm.Client, log *slog.Logger) *Relay {
+	return &Relay{client, log, 5 * time.Second}
+}
+
+// Through returns a handler for chat requests that tries these servers for every answer, in this order, each one once.
+func (r *Relay) Through(servers ...string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		q, err := ReadRequest(w, req)
+		if err != nil {
+			_ = (&answer{w: w}).fail(err)
+			return
+		}
+		r.Answer(req.Context(), w, q, &list{servers})
+	})
 }
 
 // final is an error that another server would not change.
@@ -43,79 +54,110 @@ type final struct{ error }
 
 func (f final) Unwrap() error { return f.error }
 
-func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	// Errors of writing to the client are not reported to anybody, because it is the client that has left.
-	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxRequest))
-	if err != nil {
-		_ = reply(w, http.StatusRequestEntityTooLarge, problem(http.StatusRequestEntityTooLarge, err))
-		return
-	}
-	q, err := newRequest(body)
-	if err != nil {
-		_ = reply(w, http.StatusBadRequest, problem(http.StatusBadRequest, err))
-		return
-	}
+// Answer gets the answer to a request from the servers in line and passes it on. It returns what that has taken. Errors
+// of writing to the client are not reported to anybody, because it is the client that has left.
+func (r *Relay) Answer(ctx context.Context, w http.ResponseWriter, q *Request, line Line) Used {
 	a := &answer{request: q, w: w}
-	try := r.stream
-	if !q.stream {
-		try = r.whole
-	}
-	ctx := req.Context()
-	for _, server := range r.servers {
-		err := try(ctx, server, a)
-		if ctx.Err() != nil {
-			return
-		}
-		if a.complete() {
-			_ = a.close()
-			return
-		}
+	for {
+		turn, err := r.wait(ctx, a, line)
 		if err == nil {
-			return
+			err = r.try(ctx, turn, a)
+			failed := err != nil && !a.complete() && ctx.Err() == nil && !errors.As(err, new(final))
+			line.Leave(failed)
+			if failed {
+				r.log.Warn("a server did not complete an answer", "server", turn.URL, "tokens", len(a.tokens), "error", err)
+				if err = a.stuck(); err == nil {
+					continue
+				}
+			}
 		}
-		if errors.As(err, new(final)) {
+		switch {
+		case ctx.Err() != nil:
+		case a.complete():
+			_ = a.close()
+		case err != nil:
 			_ = a.fail(err)
-			return
 		}
-		r.log.Warn("a server did not complete an answer", "server", server, "tokens", len(a.tokens), "error", err)
+		return a.used()
 	}
-	_ = a.fail(errors.New("no server could complete the answer"))
+}
+
+// wait gets the next server for an answer.
+func (r *Relay) wait(ctx context.Context, a *answer, line Line) (Turn, error) {
+	if !a.begun {
+		return line.Next(ctx)
+	}
+	type place struct {
+		turn Turn
+		err  error
+	}
+	found := make(chan place, 1)
+	go func() {
+		turn, err := line.Next(ctx)
+		found <- place{turn, err}
+	}()
+	signs := time.NewTicker(r.beat)
+	defer signs.Stop()
+	for {
+		select {
+		case p := <-found:
+			return p.turn, p.err
+		case <-signs.C:
+			_ = a.beat()
+		}
+	}
+}
+
+// try lets one server begin or continue an answer.
+func (r *Relay) try(ctx context.Context, turn Turn, a *answer) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	a.tried = true
+	a.moving.Store(false)
+	if turn.Gone != nil {
+		go func() {
+			select {
+			case <-turn.Gone:
+				// An answer that moves shows better than any check that its server is alive.
+				if !a.moving.Load() {
+					cancel()
+				}
+			case <-ctx.Done():
+			}
+		}()
+	}
+	switch {
+	case !a.request.stream:
+		return r.whole(ctx, turn.URL, a)
+	case !a.begun:
+		return r.begin(ctx, turn.URL, a)
+	case a.finish == "":
+		if err := r.generate(ctx, turn.URL, a); err != nil {
+			return err
+		}
+	}
+	return r.parse(ctx, turn.URL, a)
 }
 
 // whole gets an answer in one piece. As long as the client has nothing, any server can start again.
 func (r *Relay) whole(ctx context.Context, server string, a *answer) error {
 	data, err := r.client.Whole(ctx, server, a.request.body)
 	if err != nil {
-		return refused(err)
+		return a.refuse(err)
 	}
+	var result struct{ Usage *vllm.Usage }
+	// Without the number of tokens, the answer is still good.
+	_ = json.Unmarshal(data, &result)
+	a.usage = result.Usage
+	a.begun, a.whole = true, true
 	return reply(a.w, http.StatusOK, data)
 }
 
-// stream begins an answer, or continues it if there is a part of it already.
-func (r *Relay) stream(ctx context.Context, server string, a *answer) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	switch {
-	case !a.begun:
-		return r.begin(ctx, server, a)
-	case a.request.fixed != "":
-		return final{fmt.Errorf("the server has died, and the answer cannot be continued, because %s", a.request.fixed)}
-	case a.blind || len(a.prompt) == 0:
-		return final{errors.New("the server has died, and it did not say which tokens it has written")}
-	}
-	if a.finish == "" {
-		if err := r.generate(ctx, server, a); err != nil {
-			return err
-		}
-	}
-	return r.parse(ctx, server, a)
-}
-
 func (r *Relay) begin(ctx context.Context, server string, a *answer) error {
-	*a = answer{request: a.request, w: a.w}
+	a.restart()
 	events, err := r.client.Chat(ctx, server, a.request.upstream)
 	if err != nil {
-		return refused(err)
+		return a.refuse(err)
 	}
 	defer events.Close()
 	for {
@@ -124,8 +166,9 @@ func (r *Relay) begin(ctx context.Context, server string, a *answer) error {
 			return io.ErrUnexpectedEOF
 		}
 		if err != nil {
-			return refused(err)
+			return a.refuse(err)
 		}
+		a.moving.Store(true)
 		if err := a.pass(chunk, event); err != nil {
 			return err
 		}
@@ -166,11 +209,26 @@ func (r *Relay) generate(ctx context.Context, server string, a *answer) error {
 			}
 		}
 	}()
+	signs := time.NewTicker(r.beat)
+	defer signs.Stop()
 	var due time.Time
-	for next := range arrivals {
+	for {
+		var next arrival
+		var open bool
+		select {
+		case <-signs.C:
+			_ = a.beat()
+			continue
+		case next, open = <-arrivals:
+		}
+		if !open {
+			// The client has left, or the server is gone.
+			return ctx.Err()
+		}
 		if next.err != nil {
 			return next.err
 		}
+		a.moving.Store(true)
 		if err := a.take(next.chunk); err != nil {
 			return err
 		}
@@ -186,8 +244,6 @@ func (r *Relay) generate(ctx context.Context, server string, a *answer) error {
 		}
 		due = time.Now().Add(max(pause, idle*time.Since(start)))
 	}
-	// The client has left.
-	return ctx.Err()
 }
 
 // parse lets a server read all tokens of the answer, and sends the client what it lacks.
@@ -202,13 +258,14 @@ func (r *Relay) parse(ctx context.Context, server string, a *answer) error {
 	return nil
 }
 
-// refused marks an error as final if it is the fault of the request.
-func refused(err error) error {
+// refuse marks an error as final if it is the fault of the request.
+func (a *answer) refuse(err error) error {
 	var refusal *vllm.Refusal
 	if errors.As(err, &refusal) {
 		switch s := refusal.Status; {
 		case s == http.StatusRequestTimeout, s == http.StatusTooManyRequests:
 		case s >= 400 && s < 500:
+			a.refused = true
 			return final{err}
 		}
 	}

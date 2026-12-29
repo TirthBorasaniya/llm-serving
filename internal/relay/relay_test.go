@@ -146,6 +146,26 @@ type servers struct {
 	calls        atomic.Int32
 }
 
+// slow starts a server that takes a moment for every event.
+func (s *servers) slow(t *testing.T) string {
+	t.Helper()
+	fake := fakevllm.New(recordings)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fake.ServeHTTP(slowly{w}, r)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+type slowly struct{ http.ResponseWriter }
+
+func (s slowly) FlushError() error {
+	time.Sleep(2 * time.Millisecond)
+	return http.NewResponseController(s.ResponseWriter).Flush()
+}
+
+func decode(event json.RawMessage, value any) error { return json.Unmarshal(event, value) }
+
 func start(t *testing.T) *servers {
 	t.Helper()
 	s := &servers{}
@@ -170,8 +190,8 @@ var (
 	hasty  = vllm.NewClient(10*time.Second, impatient)
 )
 
-func relayTo(client *vllm.Client, servers ...string) *Relay {
-	return New(servers, client, slog.New(slog.DiscardHandler))
+func relayTo(client *vllm.Client, servers ...string) http.Handler {
+	return New(client, slog.New(slog.DiscardHandler)).Through(servers...)
 }
 
 func plain(m *vllm.Message) []string {

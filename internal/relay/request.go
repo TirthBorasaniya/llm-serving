@@ -4,10 +4,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
+	"net/http"
 )
 
-// request is a chat request of a client.
-type request struct {
+const maxRequest = 64 << 20
+
+// Request is a chat request of a client.
+type Request struct {
+	fields   map[string]json.RawMessage
 	body     []byte // as it came
 	upstream []byte // the same, but the server also has to say which tokens it writes
 	stream   bool
@@ -18,7 +24,25 @@ type request struct {
 	fixed string
 }
 
-func newRequest(body []byte) (*request, error) {
+// ReadRequest reads and checks the body of a request. An error is a Problem.
+func ReadRequest(w http.ResponseWriter, r *http.Request) (*Request, error) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
+	if err != nil {
+		return nil, &Problem{Status: http.StatusRequestEntityTooLarge, Message: err.Error()}
+	}
+	q, err := newRequest(body)
+	if err != nil {
+		return nil, &Problem{Status: http.StatusBadRequest, Message: err.Error()}
+	}
+	return q, nil
+}
+
+// Field returns a field of the request as it came, or nothing.
+func (q *Request) Field(name string) json.RawMessage {
+	return q.fields[name]
+}
+
+func newRequest(body []byte) (*Request, error) {
 	var fields map[string]json.RawMessage
 	var known struct {
 		Stream         bool `json:"stream"`
@@ -40,7 +64,8 @@ func newRequest(body []byte) (*request, error) {
 	if err := json.Unmarshal(body, &known); err != nil {
 		return nil, fmt.Errorf("the request is not valid: %w", err)
 	}
-	q := &request{
+	q := &Request{
+		fields:     fields,
 		body:       body,
 		stream:     known.Stream,
 		answers:    1,
@@ -66,14 +91,17 @@ func newRequest(body []byte) (*request, error) {
 	case known.BeamSearch:
 		q.fixed = "it uses beam search"
 	}
-	fields["return_token_ids"] = json.RawMessage("true")
-	q.upstream = encode(fields)
+	// The number of tokens is always of interest here, even if the client does not want to know it.
+	upstream := maps.Clone(fields)
+	upstream["return_token_ids"] = json.RawMessage("true")
+	upstream["stream_options"] = encode(map[string]bool{"include_usage": true, "continuous_usage_stats": q.everyUsage})
+	q.upstream = encode(upstream)
 	return q, nil
 }
 
 // visible returns an event as the client should see it. If it has not asked for tokens, they are taken out, and an
 // event with nothing else in it is dropped, as vLLM does it.
-func (q *request) visible(event []byte) ([]byte, error) {
+func (q *Request) visible(event []byte) ([]byte, error) {
 	if q.tokens {
 		return event, nil
 	}
