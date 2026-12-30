@@ -143,13 +143,45 @@
 - **Alternatives.** Trusting only checks misses a server whose engine hangs. Trusting only answers needs victims.
 - **Consequences.** A computer without power is noticed after about ten seconds.
 
-## 15. A budget counts work and is kept in memory
+## 15. A budget counts work and is kept in Redis
 
 - **Context.** A budget should limit what a team costs. The number of tokens does not say that, because most of them come
-  from the cache.
-- **Decision.** Budgets count the same work as the turns. A request is accepted as long as anything is left, and an answer
-  is never stopped. The counts are in the memory of the gateway.
-- **Alternatives.** A database such as Redis would survive a restart and could serve several gateways. For a single one,
-  it would be one more thing that can fail.
-- **Consequences.** The last answers of a day can go over the budget. A restart begins a new count, and a second gateway
-  needs a shared one first.
+  from the cache. Several gateways have to count together, and a restart must not begin a new budget.
+- **Decision.** Budgets count the same work as the turns. Every team has one number per day in Redis. An estimate is added
+  when a request comes, and corrected when its answer has ended. A request is accepted as long as anything is left, and an
+  answer is never stopped.
+- **Alternatives.** Setting the estimate aside in a second number would show what is certain and what is not. It would
+  also stay there forever if a gateway dies. A script inside of Redis could check and count in one step, but adding first
+  and looking at the result is just as exact, and needs only two commands. For these, a client library would be the only
+  dependency of the program, so it has a small client of its own.
+- **Consequences.** The last answers of a day can go over the budget. If a gateway dies, the estimates of its running
+  answers stay in the count. Every request asks Redis twice.
+
+## 16. Without Redis, the agents go on
+
+- **Context.** Every request needs the budget, so an outage of Redis could stop all agents.
+- **Decision.** If Redis does not answer within a quarter of a second, the gateway counts alone, from the last number that
+  it knows. It asks again every second, and adds what Redis has missed.
+- **Alternatives.** Refusing everything keeps the budget exact and makes Redis the weakest part of the whole system.
+- **Consequences.** During an outage, a gateway does not see what the others count, so a team can use more than its budget.
+  If an answer of Redis gets lost on the way back, one estimate can count twice.
+
+## 17. Several gateways divide the servers
+
+- **Context.** A gateway knows only its own requests. Two of them would each send as much to a server as fits.
+- **Decision.** The configuration says how many gateways there are, and each one uses that part of every server.
+- **Alternatives.** Sharing the room through Redis would use all of it at any time. Every turn would then depend on Redis,
+  and on numbers that are a moment old.
+- **Consequences.** Requests have to be spread evenly over the gateways. If one is missing, its part is idle. Teams take
+  turns within each gateway, which is fair in total only if they use all gateways alike.
+
+## 18. People go first, and batch jobs have turns of their own
+
+- **Context.** Somebody who sits in front of an agent waits for every answer. A nightly job does not mind.
+- **Decision.** As long as a request of a person can go, no batch job does. Both kinds have their own turns, their own
+  limit of waiting requests, and their own time to wait, so a large job neither pushes back the people of its team nor
+  blocks them.
+- **Alternatives.** A lower weight for batch jobs would still let them go first at times. Stopping running jobs would be
+  possible, because any answer can be continued, but their prompts would have to be read again.
+- **Consequences.** While the servers are full of people, batch jobs wait, and are refused after ten minutes. Somebody who
+  comes while jobs fill the servers has to wait until one of their answers has ended.
