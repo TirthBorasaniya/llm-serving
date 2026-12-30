@@ -71,6 +71,11 @@ func New(c *Config, log *slog.Logger) (*Gateway, error) {
 		if err != nil {
 			return nil, err
 		}
+		// If Redis is not there yet, the gateway starts without it. If it refuses the password, it always will.
+		var refusal redis.Error
+		if _, err := client.Do([]string{"PING"}); errors.As(err, &refusal) {
+			return nil, refusal
+		}
 		g.shared = budget.InRedis(client, log)
 		counts = g.shared
 	}

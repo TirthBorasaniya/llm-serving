@@ -161,7 +161,8 @@
 
 - **Context.** Every request needs the budget, so an outage of Redis could stop all agents.
 - **Decision.** If Redis does not answer within a quarter of a second, the gateway counts alone, from the last number that
-  it knows. It asks again every second, and adds what Redis has missed.
+  it knows. It asks again every second, and adds what Redis has missed. Only a password that Redis refuses at the start is a
+  reason not to start, because that does not get better by waiting.
 - **Alternatives.** Refusing everything keeps the budget exact and makes Redis the weakest part of the whole system.
 - **Consequences.** During an outage, a gateway does not see what the others count, so a team can use more than its budget.
   If an answer of Redis gets lost on the way back, one estimate can count twice.

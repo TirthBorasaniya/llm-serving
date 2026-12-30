@@ -305,6 +305,27 @@ func TestBudgetInRedis(t *testing.T) {
 	}
 }
 
+func TestStartWithoutRedis(t *testing.T) {
+	store := redistest.Start(t)
+	c, err := Load("../../gateway.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.DiscardHandler)
+	c.Redis = store.URL
+	if _, err := New(c, log); err == nil || !strings.Contains(err.Error(), "NOAUTH") {
+		t.Errorf("without the password, the gateway starts with the error %v", err)
+	}
+	c.RedisPassword = store.Password
+	if _, err := New(c, log); err != nil {
+		t.Error(err)
+	}
+	c.Redis = "redis://127.0.0.1:1"
+	if _, err := New(c, log); err != nil {
+		t.Errorf("if Redis is not there, the gateway does not start: %v", err)
+	}
+}
+
 // A server dies while answers run and others wait. All of them end well, and the other server never gets too much.
 func TestServerDies(t *testing.T) {
 	t.Parallel()
