@@ -18,7 +18,7 @@ import (
 // All tests run on a clock of their own, on which waiting takes no time.
 
 var settings = Settings{
-	Answers: 1, Tokens: 100_000, Speed: 1000, Cached: 0, Written: 0, MaxWait: time.Hour, MaxWaiting: 1000, MaxServers: 3,
+	Answers: 1, Tokens: 100_000, Speed: 1000, Cached: 0, Written: 0, MaxWait: time.Hour, BatchWait: 10 * time.Hour, MaxWaiting: 1000, MaxServers: 3,
 }
 
 func start(s Settings, servers []string, weights map[string]float64) *Dispatcher {
@@ -50,7 +50,7 @@ func (j *journal) all() []string {
 // answer takes a request through one server, which needs a time for it. The size is in tokens.
 func answer(t *testing.T, d *Dispatcher, team, session string, size int, takes time.Duration) string {
 	t.Helper()
-	ticket := d.Enter(team, session, 4*size)
+	ticket := d.Enter(team, session, 4*size, false)
 	turn, err := ticket.Next(t.Context())
 	if err != nil {
 		t.Errorf("%s: %v", team, err)
@@ -88,6 +88,64 @@ func TestTeamsShareByWeightAndWork(t *testing.T) {
 		}
 		mu.Unlock()
 		time.Sleep(time.Hour)
+	})
+}
+
+func TestPeopleGoBeforeBatchJobs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := settings
+		s.MaxWaiting = 50
+		d := start(s, []string{"a"}, map[string]float64{"x": 1, "y": 1})
+		var order journal
+		run := func(team string, count int, job bool) {
+			for i := range count {
+				go func() {
+					name := team + map[bool]string{false: " people", true: " batch"}[job]
+					ticket := d.Enter(team, fmt.Sprint(name, i), 400, job)
+					if _, err := ticket.Next(t.Context()); err != nil {
+						order.add(name + " refused")
+						return
+					}
+					time.Sleep(time.Second)
+					ticket.Leave(false)
+					ticket.Close(relay.Used{Prompt: 100, Cached: -1, Complete: true})
+					order.add(name)
+				}()
+			}
+			synctest.Wait()
+		}
+		count := func(lines []string, name string) int {
+			n := 0
+			for _, line := range lines {
+				if line == name {
+					n++
+				}
+			}
+			return n
+		}
+		// A batch job fills everything, up to its own limit.
+		run("x", 60, true)
+		if got := count(order.all(), "x batch refused"); got != 9 {
+			t.Errorf("%d requests of the batch job were refused, want 9", got)
+		}
+		time.Sleep(20*time.Second + 500*time.Millisecond)
+		// People come. They only wait for the answer that runs already, and share the server fairly, although the batch job
+		// of one team has had a lot.
+		run("x", 10, false)
+		run("y", 10, false)
+		time.Sleep(21 * time.Second)
+		after := order.all()[29:]
+		if len(after) != 21 || after[0] != "x batch" || count(after, "x batch") != 1 {
+			t.Errorf("people had to wait for the batch job: %q", after)
+		}
+		if x, y := count(after[1:11], "x people"), count(after[1:11], "y people"); x != 5 || y != 5 {
+			t.Errorf("of the first 10 turns, the teams got %d and %d", x, y)
+		}
+		// Then the batch job goes on, and nothing of it is lost.
+		time.Sleep(time.Minute)
+		if got := count(order.all(), "x batch"); got != 51 {
+			t.Errorf("%d answers of the batch job are complete, want 51", got)
+		}
 	})
 }
 
@@ -179,7 +237,7 @@ func TestSessionMovesIfItsServerIsBusy(t *testing.T) {
 		} {
 			go func() {
 				// A session for this server keeps it busy.
-				ticket := d.Enter("x", "s", 4)
+				ticket := d.Enter("x", "s", 4, false)
 				if turn, err := ticket.Next(t.Context()); err != nil || turn.URL != home {
 					t.Errorf("the busy server is %v, %v, want %s", turn.URL, err, home)
 				}
@@ -188,7 +246,7 @@ func TestSessionMovesIfItsServerIsBusy(t *testing.T) {
 			}()
 			synctest.Wait()
 			begun := time.Now()
-			ticket := d.Enter("x", "s", 4*5000)
+			ticket := d.Enter("x", "s", 4*5000, false)
 			turn, err := ticket.Next(t.Context())
 			if err != nil || time.Since(begun) != test.wait || (turn.URL == home) != test.stays {
 				t.Errorf("busy for %v: got %s after %v, %v", test.busy, turn.URL, time.Since(begun), err)
@@ -210,7 +268,7 @@ func TestServerDies(t *testing.T) {
 		d.Check("b", true)
 		lost := make(chan struct{})
 		run := func(name, team string) {
-			ticket := d.Enter(team, name, 4*100)
+			ticket := d.Enter(team, name, 4*100, false)
 			for again := ""; ; again = " again" {
 				turn, err := ticket.Next(t.Context())
 				if err != nil {
@@ -296,7 +354,7 @@ func TestServerInDoubtGetsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := start(settings, []string{"a"}, map[string]float64{"x": 1})
 		fail := func() {
-			ticket := d.Enter("x", "s", 4)
+			ticket := d.Enter("x", "s", 4, false)
 			if _, err := ticket.Next(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -382,13 +440,13 @@ func TestWaitingEnds(t *testing.T) {
 		s := settings
 		s.MaxWait, s.MaxWaiting = time.Minute, 2
 		d := start(s, []string{"a"}, map[string]float64{"x": 1, "y": 1})
-		running := d.Enter("x", "running", 4)
+		running := d.Enter("x", "running", 4, false)
 		if _, err := running.Next(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		next := func(ctx context.Context, team string) (time.Duration, error) {
 			begun := time.Now()
-			ticket := d.Enter(team, "s", 4)
+			ticket := d.Enter(team, "s", 4, false)
 			_, err := ticket.Next(ctx)
 			if ticket.Close(relay.Used{}) != 0 {
 				t.Error("a request that got no server has cost something")
@@ -427,11 +485,56 @@ func TestWaitingEnds(t *testing.T) {
 	})
 }
 
+// An answer of a batch job that loses its server goes before the rest of the job, but not before people.
+func TestBatchJobLosesItsServer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := start(settings, []string{"a"}, map[string]float64{"x": 1, "y": 1})
+		var order journal
+		lost := d.Enter("x", "lost", 4, true)
+		if _, err := lost.Next(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		run := func(name string, ticket *Ticket) {
+			if _, err := ticket.Next(t.Context()); err != nil {
+				t.Errorf("%s: %v", name, err)
+				return
+			}
+			order.add(name)
+			time.Sleep(time.Second)
+			ticket.Leave(false)
+			ticket.Close(relay.Used{Prompt: 1, Cached: -1, Complete: true})
+		}
+		go run("job", d.Enter("x", "job", 4, true))
+		go run("person", d.Enter("y", "person", 4, false))
+		synctest.Wait()
+		lost.Leave(true)
+		go run("lost", lost)
+		synctest.Wait()
+		d.Check("a", true)
+		time.Sleep(time.Minute)
+		if got := order.all(); !slices.Equal(got, []string{"person", "lost", "job"}) {
+			t.Errorf("the order is %q, want person, lost, job", got)
+		}
+	})
+}
+
+func TestBatchJobsWaitLonger(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := New(settings, []string{"a"}, map[string]float64{"x": 1}, func(string) {})
+		for job, want := range map[bool]time.Duration{false: time.Hour, true: 10 * time.Hour} {
+			begun := time.Now()
+			if _, err := d.Enter("x", "s", 4, job).Next(t.Context()); err == nil || time.Since(begun) != want {
+				t.Errorf("batch %v: the request ended after %v with %v, want %v", job, time.Since(begun), err, want)
+			}
+		}
+	})
+}
+
 func TestAnswerThatKillsServers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		servers := []string{"a", "b", "c", "d", "e"}
 		d := start(settings, servers, map[string]float64{"x": 1})
-		ticket := d.Enter("x", "s", 4)
+		ticket := d.Enter("x", "s", 4, false)
 		for range 3 {
 			turn, err := ticket.Next(t.Context())
 			if err != nil {
@@ -450,7 +553,7 @@ func TestCloseGivesTheServerBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := start(settings, []string{"a"}, map[string]float64{"x": 1})
 		for range 3 {
-			ticket := d.Enter("x", "s", 4)
+			ticket := d.Enter("x", "s", 4, false)
 			if _, err := ticket.Next(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -465,7 +568,7 @@ func TestWork(t *testing.T) {
 		s.Cached, s.Written = 0.1, 8
 		d := start(s, []string{"a", "b"}, map[string]float64{"x": 1})
 		run := func(used relay.Used, failed bool) float64 {
-			ticket := d.Enter("x", "s", 40_000)
+			ticket := d.Enter("x", "s", 40_000, false)
 			if _, err := ticket.Next(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -520,7 +623,7 @@ func TestNothingIsLost(t *testing.T) {
 				begin, takes := time.Duration(random.IntN(100))*time.Second, time.Duration(1+random.IntN(20))*time.Second
 				group.Go(func() {
 					time.Sleep(begin)
-					ticket := d.Enter(team, session, 4*size)
+					ticket := d.Enter(team, session, 4*size, false)
 					for {
 						turn, err := ticket.Next(t.Context())
 						if err != nil {

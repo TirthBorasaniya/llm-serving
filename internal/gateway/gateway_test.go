@@ -427,6 +427,29 @@ func TestSession(t *testing.T) {
 	}
 }
 
+func TestBatch(t *testing.T) {
+	for _, test := range []struct {
+		team Team
+		body string
+		want bool
+	}{
+		{Team{}, `{}`, false},
+		{Team{}, `{"service_tier": "flex"}`, true},
+		{Team{}, `{"service_tier": "priority"}`, false},
+		{Team{}, `{"service_tier": null}`, false},
+		{Team{Batch: true}, `{}`, true},
+		{Team{Batch: true}, `{"service_tier": "priority"}`, true},
+	} {
+		q, err := relay.ReadRequest(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", strings.NewReader(test.body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := batch(test.team, q); got != test.want {
+			t.Errorf("team %+v with %s: batch is %v, want %v", test.team, test.body, got, test.want)
+		}
+	}
+}
+
 func TestConfig(t *testing.T) {
 	c, err := Load("../../gateway.example.json")
 	if err != nil {

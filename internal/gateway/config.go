@@ -37,12 +37,13 @@ type Config struct {
 		Written float64 `json:"written"`
 	} `json:"count"`
 	Limits struct {
-		Wait    Seconds `json:"wait_seconds"`       // for a server
-		Waiting int     `json:"waiting_per_team"`   // new requests at the same time
-		Servers int     `json:"servers_per_answer"` // that can fail
-		Start   Seconds `json:"start_seconds"`      // until a server has begun to answer
-		Quiet   Seconds `json:"quiet_seconds"`      // of a server within an answer
-		Stop    Seconds `json:"stop_seconds"`       // for running answers when the gateway ends
+		Wait      Seconds `json:"wait_seconds"`       // for a server
+		BatchWait Seconds `json:"batch_wait_seconds"` // the same for batch jobs
+		Waiting   int     `json:"waiting_per_team"`   // new requests at the same time, and as many of batch jobs
+		Servers   int     `json:"servers_per_answer"` // that can fail
+		Start     Seconds `json:"start_seconds"`      // until a server has begun to answer
+		Quiet     Seconds `json:"quiet_seconds"`      // of a server within an answer
+		Stop      Seconds `json:"stop_seconds"`       // for running answers when the gateway ends
 	} `json:"limits"`
 }
 
@@ -52,6 +53,7 @@ type Team struct {
 	KeySHA256   string  `json:"key_sha256"`
 	Weight      float64 `json:"weight"`       // of its share, 1 if it is missing
 	DailyTokens float64 `json:"daily_tokens"` // no limit if it is missing
+	Batch       bool    `json:"batch"`        // all of its requests belong to batch jobs
 }
 
 // Seconds is a time in a configuration.
@@ -79,7 +81,7 @@ func parse(data []byte) (*Config, error) {
 	// another model of that size, or published by others, so these numbers should be replaced by measured ones.
 	c.Server.Answers, c.Server.Tokens, c.Server.Speed = 32, 1_000_000, 28_000
 	c.Count.Cached, c.Count.Written = 0.05, 7.5
-	c.Limits.Wait, c.Limits.Waiting, c.Limits.Servers = 60, 200, 3
+	c.Limits.Wait, c.Limits.BatchWait, c.Limits.Waiting, c.Limits.Servers = 60, 600, 200, 3
 	c.Limits.Start, c.Limits.Quiet, c.Limits.Stop = 120, 15, 120
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -125,7 +127,7 @@ func (c *Config) check() error {
 	}
 	for name, value := range map[string]float64{
 		"answers": float64(c.Server.Answers), "tokens": float64(c.Server.Tokens), "read_tokens_per_second": c.Server.Speed,
-		"wait_seconds": float64(c.Limits.Wait), "waiting_per_team": float64(c.Limits.Waiting), "servers_per_answer": float64(c.Limits.Servers),
+		"wait_seconds": float64(c.Limits.Wait), "batch_wait_seconds": float64(c.Limits.BatchWait), "waiting_per_team": float64(c.Limits.Waiting), "servers_per_answer": float64(c.Limits.Servers),
 		"start_seconds": float64(c.Limits.Start), "quiet_seconds": float64(c.Limits.Quiet), "stop_seconds": float64(c.Limits.Stop),
 	} {
 		require(value > 0, "%s has to be positive", name)

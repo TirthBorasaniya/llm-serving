@@ -15,6 +15,7 @@ type Ticket struct {
 	d       *Dispatcher
 	team    *team
 	session *session
+	kind    int // people or batch
 	number  uint64
 	bytes   int
 	order   []*server
@@ -33,12 +34,16 @@ type Ticket struct {
 	failed []*server // have failed with it
 }
 
-// Enter returns a ticket for a request of a team. bytes is the size of the request.
-func (d *Dispatcher) Enter(teamName, sessionName string, bytes int) *Ticket {
+// Enter returns a ticket for a request of a team. bytes is the size of the request, and job says that it belongs to a
+// batch job, so nobody sits in front of a screen and waits for it.
+func (d *Dispatcher) Enter(teamName, sessionName string, bytes int, job bool) *Ticket {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	t := &Ticket{d: d, bytes: max(bytes, 1), number: d.tickets, order: d.order(sessionName)}
 	d.tickets++
+	if job {
+		t.kind = batch
+	}
 	t.team = d.teams[slices.IndexFunc(d.teams, func(t *team) bool { return t.name == teamName })]
 	t.session = d.sessions[sessionName]
 	if t.session == nil {
@@ -63,14 +68,54 @@ func (t *Ticket) Waited() time.Duration {
 	return t.waited
 }
 
+// Lost returns how many servers have failed with the answer.
+func (t *Ticket) Lost() int {
+	t.d.mu.Lock()
+	defer t.d.mu.Unlock()
+	return len(t.failed)
+}
+
 func (t *Ticket) tokens() int { return t.prompt + t.written }
 
-// Next waits for a server. A request that has lost its server comes before all others of its team.
+// before is the order in which the requests of one team wait: people before batch jobs, then those that have lost their
+// server, then as they came.
+func (t *Ticket) before(other *Ticket) bool {
+	lost, otherLost := len(t.failed) > 0, len(other.failed) > 0
+	switch {
+	case t.kind != other.kind:
+		return t.kind < other.kind
+	case lost != otherLost:
+		return lost
+	}
+	return t.number < other.number
+}
+
+// due reports whether the first request of a team goes before that of another team.
+func (t *Ticket) due(other *Ticket) bool {
+	turn, otherTurn := t.team.turn[t.kind], other.team.turn[other.kind]
+	switch {
+	case t.kind != other.kind:
+		return t.kind < other.kind
+	case turn != otherTurn:
+		return turn < otherTurn
+	}
+	return t.number < other.number
+}
+
+// limit returns how long the request waits.
+func (t *Ticket) limit() time.Duration {
+	if t.kind == batch {
+		return t.d.BatchWait
+	}
+	return t.d.MaxWait
+}
+
+// Next waits for a server. A request that has lost its server comes before the others of its team.
 func (t *Ticket) Next(ctx context.Context) (relay.Turn, error) {
 	if err := t.join(); err != nil {
 		return relay.Turn{}, err
 	}
-	limit := time.NewTimer(t.d.MaxWait)
+	limit := time.NewTimer(t.limit())
 	defer limit.Stop()
 	select {
 	case <-t.ready:
@@ -93,7 +138,7 @@ func (t *Ticket) Next(ctx context.Context) (relay.Turn, error) {
 	}
 	return relay.Turn{}, &relay.Problem{
 		Status:     http.StatusServiceUnavailable,
-		Message:    fmt.Sprintf("no server had room for this request within %v", t.d.MaxWait),
+		Message:    fmt.Sprintf("no server had room for this request within %v", t.limit()),
 		RetryAfter: 10 * time.Second,
 	}
 }
@@ -102,26 +147,26 @@ func (t *Ticket) join() error {
 	d := t.d
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	waiting := 0
+	for _, other := range t.team.waiting {
+		if other.kind == t.kind {
+			waiting++
+		}
+	}
 	switch {
 	case len(t.failed) >= d.MaxServers:
 		// The request may be the reason, and then it must not get to all servers.
 		return &relay.Problem{Status: http.StatusBadGateway, Message: fmt.Sprintf("%d servers have failed with this answer", len(t.failed))}
-	case len(t.failed) == 0 && len(t.team.waiting) >= d.MaxWaiting:
+	case len(t.failed) == 0 && waiting >= d.MaxWaiting:
 		return &relay.Problem{Status: http.StatusTooManyRequests, Message: "too many requests of this team are waiting", RetryAfter: 5 * time.Second}
 	}
-	if len(t.team.waiting) == 0 {
+	if waiting == 0 {
 		// Nobody saves up turns while there is nothing to do.
-		t.team.turn = max(t.team.turn, d.clock)
+		t.team.turn[t.kind] = max(t.team.turn[t.kind], d.clock[t.kind])
 	}
 	t.since, t.ready = time.Now(), make(chan struct{})
-	i, _ := slices.BinarySearchFunc(t.team.waiting, t, func(a, b *Ticket) int {
-		switch {
-		case (len(a.failed) > 0) != (len(b.failed) > 0):
-			if len(a.failed) > 0 {
-				return -1
-			}
-			return 1
-		case a.number < b.number:
+	i, _ := slices.BinarySearchFunc(t.team.waiting, t, func(other, _ *Ticket) int {
+		if other.before(t) {
 			return -1
 		}
 		return 1
@@ -193,7 +238,7 @@ func (t *Ticket) Close(used relay.Used) float64 {
 	}
 	cached = min(cached, prompt)
 	work := d.Work(prompt, cached, used.Written)
-	t.team.turn += (work - t.work) / t.team.weight
+	t.team.turn[t.kind] += (work - t.work) / t.team.weight
 	if used.Complete {
 		t.last.doubts = 0
 		t.team.written += (float64(used.Written) - t.team.written) / 16

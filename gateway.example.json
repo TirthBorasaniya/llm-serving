@@ -11,14 +11,16 @@
       "daily_tokens": 500000000
     },
     {
-      "name": "batch",
-      "key_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+      "name": "nightly-reports",
+      "key_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "batch": true
     }
   ],
   "server": {"answers": 32, "tokens": 1000000, "read_tokens_per_second": 28000},
   "count": {"cached": 0.05, "written": 7.5},
   "limits": {
     "wait_seconds": 60,
+    "batch_wait_seconds": 600,
     "waiting_per_team": 200,
     "servers_per_answer": 3,
     "start_seconds": 120,

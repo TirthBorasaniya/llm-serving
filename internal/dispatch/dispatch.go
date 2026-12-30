@@ -1,7 +1,7 @@
 // Package dispatch decides which waiting request goes next, and to which server.
 //
-// The teams take turns by the work that they have had, not by the number of their requests. A request goes to the server
-// that still has its session in the cache. A server only gets what fits into it, so requests wait here, where the order
+// Requests of people go before batch jobs. Within both, the teams take turns by the work that they have had, not by the
+// number of their requests. A request goes to the server that still has its session in the cache. A server only gets what fits into it, so requests wait here, where the order
 // is known, and not in the servers. That is also why no waiting request is lost when a server dies: it belongs to none.
 package dispatch
 
@@ -21,7 +21,8 @@ type Settings struct {
 	Cached     float64       // what a token counts that the server still has, if one that it has to read counts 1
 	Written    float64       // what a written token counts
 	MaxWait    time.Duration // how long a request waits for a server
-	MaxWaiting int           // how many new requests of a team can wait at the same time
+	BatchWait  time.Duration // how long one of a batch job does
+	MaxWaiting int           // how many new requests of a team can wait at the same time, and as many of its batch jobs
 	MaxServers int           // how many servers can fail with the same answer
 }
 
@@ -48,9 +49,15 @@ type Dispatcher struct {
 	servers  []*server
 	teams    []*team
 	sessions map[string]*session
-	clock    float64 // the turn that was given out last
+	clock    [2]float64 // the turn that was given out last, for people and for batch jobs
 	tickets  uint64
 }
+
+// The two kinds of requests. Each has turns of its own, so batch jobs of a team do not push back its people.
+const (
+	people = iota
+	batch
+)
 
 type server struct {
 	url     string
@@ -69,9 +76,9 @@ type server struct {
 type team struct {
 	name    string
 	weight  float64
-	turn    float64   // when its next request is due: its work so far, divided by its weight
-	waiting []*Ticket // first those that have lost their server, then the others as they came
-	written float64   // tokens of a usual answer
+	turn    [2]float64 // when its next request is due: its work so far, divided by its weight
+	waiting []*Ticket  // in the order of before
+	written float64    // tokens of a usual answer
 }
 
 type session struct {
@@ -180,8 +187,7 @@ func (d *Dispatcher) dispatch() {
 			if seen[t] == len(t.waiting) {
 				continue
 			}
-			next := t.waiting[seen[t]]
-			if first == nil || t.turn < first.turn || t.turn == first.turn && next.number < ticket.number {
+			if next := t.waiting[seen[t]]; first == nil || next.due(ticket) {
 				first, ticket = t, next
 			}
 		}
@@ -265,11 +271,12 @@ func (d *Dispatcher) choices(t *Ticket) []*server {
 }
 
 func (d *Dispatcher) give(t *Ticket, s *server) {
-	d.clock = max(d.clock, t.team.turn)
+	turn := &t.team.turn[t.kind]
+	d.clock[t.kind] = max(d.clock[t.kind], *turn)
 	if !t.paid {
 		// An answer that has lost its server has paid already.
 		t.paid = true
-		t.team.turn += t.work / t.team.weight
+		*turn += t.work / t.team.weight
 	}
 	s.answers++
 	s.tokens += t.tokens()

@@ -40,7 +40,7 @@ var checks = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 type Gateway struct {
 	log      *slog.Logger
 	servers  []string
-	teams    map[string]string // by the hash of the key
+	teams    map[string]Team // by the hash of the key
 	budget   *budget.Budget
 	shared   *budget.Shared // the counts of the budgets, if they are in Redis
 	dispatch *dispatch.Dispatcher
@@ -52,10 +52,10 @@ type Gateway struct {
 
 // New returns a Gateway. It accepts requests at once, but they wait until Run has found a server that works.
 func New(c *Config, log *slog.Logger) (*Gateway, error) {
-	g := &Gateway{log: log, servers: c.Servers, teams: map[string]string{}, mux: http.NewServeMux(), doubts: map[string]chan struct{}{}, every: checkEvery}
+	g := &Gateway{log: log, servers: c.Servers, teams: map[string]Team{}, mux: http.NewServeMux(), doubts: map[string]chan struct{}{}, every: checkEvery}
 	weights, limits := map[string]float64{}, map[string]float64{}
 	for _, team := range c.Teams {
-		g.teams[strings.ToLower(team.KeySHA256)] = team.Name
+		g.teams[strings.ToLower(team.KeySHA256)] = team
 		weights[team.Name] = team.Weight
 		if team.DailyTokens > 0 {
 			limits[team.Name] = team.DailyTokens
@@ -77,7 +77,8 @@ func New(c *Config, log *slog.Logger) (*Gateway, error) {
 	g.dispatch = dispatch.New(dispatch.Settings{
 		Answers: max(c.Server.Answers/c.Gateways, 1), Tokens: max(c.Server.Tokens/c.Gateways, 1), Speed: c.Server.Speed,
 		Cached: c.Count.Cached, Written: c.Count.Written,
-		MaxWait: c.Limits.Wait.Duration(), MaxWaiting: c.Limits.Waiting, MaxServers: c.Limits.Servers,
+		MaxWait: c.Limits.Wait.Duration(), BatchWait: c.Limits.BatchWait.Duration(),
+		MaxWaiting: c.Limits.Waiting, MaxServers: c.Limits.Servers,
 	}, c.Servers, weights, g.doubt)
 	g.relay = relay.New(vllm.NewClient(c.Limits.Start.Duration(), c.Limits.Quiet.Duration()), log)
 	g.mux.HandleFunc("POST /v1/chat/completions", g.chat)
@@ -105,13 +106,13 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		refuse(w, err)
 		return
 	}
-	session := session(r, q)
-	ticket := g.dispatch.Enter(team, team+"/"+session, len(q.Field("messages"))+len(q.Field("tools")))
-	entry, err := g.budget.Open(team, ticket.Work())
+	session, batch := session(r, q), batch(team, q)
+	ticket := g.dispatch.Enter(team.Name, team.Name+"/"+session, len(q.Field("messages"))+len(q.Field("tools")), batch)
+	entry, err := g.budget.Open(team.Name, ticket.Work())
 	if err != nil {
 		var exhausted *budget.Exhausted
 		errors.As(err, &exhausted)
-		g.log.Info("a request was refused", "team", team, "error", err)
+		g.log.Info("a request was refused", "team", team.Name, "error", err)
 		refuse(w, &relay.Problem{Status: http.StatusTooManyRequests, Message: err.Error(), RetryAfter: exhausted.Wait})
 		return
 	}
@@ -120,7 +121,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		work := ticket.Close(used)
 		g.budget.Close(entry, work)
-		g.log.Info("an answer has ended", "team", team, "session", session[:12], "complete", used.Complete,
+		g.log.Info("an answer has ended", "team", team.Name, "batch", batch, "session", session[:12], "complete", used.Complete,
 			"prompt", used.Prompt, "cached", used.Cached, "written", used.Written, "counts", int(work),
 			"waited_ms", ticket.Waited().Milliseconds(), "took_ms", time.Since(begun).Milliseconds())
 	}()
@@ -136,13 +137,20 @@ func refuse(w http.ResponseWriter, err error) {
 	_ = p.Write(w)
 }
 
-func (g *Gateway) team(r *http.Request) (string, bool) {
+func (g *Gateway) team(r *http.Request) (Team, bool) {
 	key, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !found {
-		return "", false
+		return Team{}, false
 	}
 	team, found := g.teams[hash([]byte(key))]
 	return team, found
+}
+
+// batch reports whether a request belongs to a batch job. A request can say so itself with the service tier that OpenAI
+// has for work without a hurry.
+func batch(team Team, q *relay.Request) bool {
+	var tier string
+	return team.Batch || json.Unmarshal(q.Field("service_tier"), &tier) == nil && tier == "flex"
 }
 
 // session returns a name for the conversation that a request belongs to. If the client does not give one, it is the
