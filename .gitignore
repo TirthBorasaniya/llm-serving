@@ -5,9 +5,9 @@
 /gateway.json
 
 # What a job on a cluster leaves
-cut-answers-*.json
-cut-answers-*.log
-cut-answers-*.tar.gz
+/cut-answers-*.json
+/cut-answers-*.log
+/cut-answers-*.tar.gz
 
 # Models and packages are downloaded, never committed
 *.safetensors

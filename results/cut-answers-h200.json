@@ -1,0 +1,431 @@
+{
+  "complete": true,
+  "commit": "1725b00cb5e078a4631ee630b031e58755f128f5",
+  "modified": false,
+  "begun": "2026-12-29T23:42:21.271620228Z",
+  "seconds": 756.9,
+  "vllm": "0.32.0",
+  "model": "Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8",
+  "note": "NVIDIA H200, 570.86.15, 143771 MiB, revision dcaee4d4dfc5ee71ad501f01f530e5652438fde0, parser qwen3_coder",
+  "settings": {
+    "cuts": 300,
+    "max_tokens": 3000,
+    "parallel": 32,
+    "quiet_seconds": 5
+  },
+  "seconds_to_start": [
+    127.1,
+    127.1
+  ],
+  "answers": [
+    {
+      "name": "read",
+      "tokens": 53,
+      "events": 55,
+      "finish": "tool_calls",
+      "unbroken": {
+        "asked": 8,
+        "right": 8,
+        "same_tokens": 8
+      },
+      "broken_in_text": {
+        "asked": 23,
+        "right": 23,
+        "same_tokens": 17
+      },
+      "broken_in_a_call": {
+        "asked": 33,
+        "right": 33,
+        "same_tokens": 31
+      },
+      "broken_twice": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 21
+      },
+      "broken_and_sampled": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 16
+      },
+      "control_in_a_call": {
+        "asked": 33,
+        "right": 2,
+        "same_tokens": 33
+      },
+      "calls_that_do_not_fit_their_tool": 0
+    },
+    {
+      "name": "write",
+      "tokens": 87,
+      "events": 89,
+      "finish": "tool_calls",
+      "unbroken": {
+        "asked": 8,
+        "right": 8,
+        "same_tokens": 0
+      },
+      "broken_in_text": {
+        "asked": 18,
+        "right": 18,
+        "same_tokens": 8
+      },
+      "broken_in_a_call": {
+        "asked": 72,
+        "right": 72,
+        "same_tokens": 53
+      },
+      "broken_twice": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 22
+      },
+      "broken_and_sampled": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 10
+      },
+      "control_in_a_call": {
+        "asked": 48,
+        "right": 0,
+        "same_tokens": 48
+      },
+      "calls_that_do_not_fit_their_tool": 0
+    },
+    {
+      "name": "edit",
+      "tokens": 60,
+      "events": 62,
+      "finish": "tool_calls",
+      "unbroken": {
+        "asked": 8,
+        "right": 8,
+        "same_tokens": 7
+      },
+      "broken_in_text": {
+        "asked": 41,
+        "right": 41,
+        "same_tokens": 37
+      },
+      "broken_in_a_call": {
+        "asked": 22,
+        "right": 22,
+        "same_tokens": 22
+      },
+      "broken_twice": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 23
+      },
+      "broken_and_sampled": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 8
+      },
+      "control_in_a_call": {
+        "asked": 22,
+        "right": 2,
+        "same_tokens": 22
+      },
+      "calls_that_do_not_fit_their_tool": 0
+    },
+    {
+      "name": "two",
+      "tokens": 55,
+      "events": 57,
+      "finish": "tool_calls",
+      "unbroken": {
+        "asked": 8,
+        "right": 8,
+        "same_tokens": 1
+      },
+      "broken_in_text": {
+        "asked": 17,
+        "right": 17,
+        "same_tokens": 13
+      },
+      "broken_in_a_call": {
+        "asked": 41,
+        "right": 41,
+        "same_tokens": 29
+      },
+      "broken_twice": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 22
+      },
+      "broken_and_sampled": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 12
+      },
+      "control_in_a_call": {
+        "asked": 41,
+        "right": 3,
+        "same_tokens": 40
+      },
+      "calls_that_do_not_fit_their_tool": 0
+    },
+    {
+      "name": "search",
+      "tokens": 79,
+      "events": 81,
+      "finish": "tool_calls",
+      "unbroken": {
+        "asked": 8,
+        "right": 8,
+        "same_tokens": 8
+      },
+      "broken_in_text": {
+        "asked": 31,
+        "right": 31,
+        "same_tokens": 31
+      },
+      "broken_in_a_call": {
+        "asked": 51,
+        "right": 51,
+        "same_tokens": 49
+      },
+      "broken_twice": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 22
+      },
+      "broken_and_sampled": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 17
+      },
+      "control_in_a_call": {
+        "asked": 48,
+        "right": 0,
+        "same_tokens": 48
+      },
+      "calls_that_do_not_fit_their_tool": 0
+    },
+    {
+      "name": "run",
+      "tokens": 86,
+      "events": 88,
+      "finish": "tool_calls",
+      "unbroken": {
+        "asked": 8,
+        "right": 8,
+        "same_tokens": 1
+      },
+      "broken_in_text": {
+        "asked": 35,
+        "right": 35,
+        "same_tokens": 5
+      },
+      "broken_in_a_call": {
+        "asked": 54,
+        "right": 54,
+        "same_tokens": 13
+      },
+      "broken_twice": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 1
+      },
+      "broken_and_sampled": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 6
+      },
+      "control_in_a_call": {
+        "asked": 48,
+        "right": 0,
+        "same_tokens": 37
+      },
+      "calls_that_do_not_fit_their_tool": 0
+    },
+    {
+      "name": "later",
+      "tokens": 60,
+      "events": 62,
+      "finish": "tool_calls",
+      "unbroken": {
+        "asked": 8,
+        "right": 8,
+        "same_tokens": 8
+      },
+      "broken_in_text": {
+        "asked": 15,
+        "right": 15,
+        "same_tokens": 15
+      },
+      "broken_in_a_call": {
+        "asked": 48,
+        "right": 48,
+        "same_tokens": 48
+      },
+      "broken_twice": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 24
+      },
+      "broken_and_sampled": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 24
+      },
+      "control_in_a_call": {
+        "asked": 48,
+        "right": 2,
+        "same_tokens": 48
+      },
+      "calls_that_do_not_fit_their_tool": 0
+    },
+    {
+      "name": "markup",
+      "tokens": 59,
+      "events": 61,
+      "finish": "tool_calls",
+      "unbroken": {
+        "asked": 8,
+        "right": 8,
+        "same_tokens": 0
+      },
+      "broken_in_text": {
+        "asked": 19,
+        "right": 19,
+        "same_tokens": 1
+      },
+      "broken_in_a_call": {
+        "asked": 43,
+        "right": 43,
+        "same_tokens": 0
+      },
+      "broken_twice": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 0
+      },
+      "broken_and_sampled": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 1
+      },
+      "control_in_a_call": {
+        "asked": 43,
+        "right": 0,
+        "same_tokens": 43
+      },
+      "calls_that_do_not_fit_their_tool": 0
+    },
+    {
+      "name": "text",
+      "tokens": 142,
+      "events": 144,
+      "finish": "stop",
+      "unbroken": {
+        "asked": 8,
+        "right": 8,
+        "same_tokens": 0
+      },
+      "broken_in_text": {
+        "asked": 145,
+        "right": 145,
+        "same_tokens": 3
+      },
+      "broken_in_a_call": {
+        "asked": 0,
+        "right": 0,
+        "same_tokens": 0
+      },
+      "broken_twice": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 0
+      },
+      "broken_and_sampled": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 0
+      },
+      "control_in_a_call": {
+        "asked": 0,
+        "right": 0,
+        "same_tokens": 0
+      },
+      "calls_that_do_not_fit_their_tool": 0
+    },
+    {
+      "name": "long",
+      "tokens": 1884,
+      "events": 1886,
+      "finish": "tool_calls",
+      "unbroken": {
+        "asked": 8,
+        "right": 8,
+        "same_tokens": 0
+      },
+      "broken_in_text": {
+        "asked": 17,
+        "right": 17,
+        "same_tokens": 0
+      },
+      "broken_in_a_call": {
+        "asked": 283,
+        "right": 283,
+        "same_tokens": 0
+      },
+      "broken_twice": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 0
+      },
+      "broken_and_sampled": {
+        "asked": 24,
+        "right": 24,
+        "same_tokens": 0
+      },
+      "control_in_a_call": {
+        "asked": 48,
+        "right": 1,
+        "same_tokens": 2
+      },
+      "calls_that_do_not_fit_their_tool": 0
+    }
+  ],
+  "modes": {
+    "abort": {
+      "asked": 165,
+      "right": 165,
+      "same_tokens": 61
+    },
+    "close": {
+      "asked": 171,
+      "right": 171,
+      "same_tokens": 67
+    },
+    "error": {
+      "asked": 167,
+      "right": 167,
+      "same_tokens": 61
+    },
+    "reset": {
+      "asked": 172,
+      "right": 172,
+      "same_tokens": 65
+    },
+    "silent": {
+      "asked": 164,
+      "right": 164,
+      "same_tokens": 59
+    },
+    "torn": {
+      "asked": 169,
+      "right": 169,
+      "same_tokens": 62
+    }
+  },
+  "kill": {
+    "answers": 24,
+    "asked": 24,
+    "right": 24,
+    "same_tokens": 0,
+    "longest_wait_seconds": 2
+  }
+}
