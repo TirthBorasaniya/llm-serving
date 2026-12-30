@@ -80,7 +80,8 @@
 - **Alternatives.** The simulator of llm-d can break streams, but it makes up its text, and its documentation does not
   say how it treats tokens and continued answers.
 - **Consequences.** The tests run anywhere in seconds. A new version of vLLM needs new recordings. Only a real model
-  shows whether an answer that is continued from its tokens makes sense, which is what the job for a GPU is for.
+  shows whether an answer that is continued from its tokens makes sense, which is what the job for a GPU is for. It has
+  confirmed what the tests had found.
 
 ## 9. Requests wait in the gateway, not in the servers
 

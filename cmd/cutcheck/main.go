@@ -146,7 +146,11 @@ func run() error {
 	note := flag.String("note", "", "text for the report, such as what the servers run on")
 	record := flag.String("record", "", "write the answers to this file, for the fake server")
 	out := flag.String("out", "", "write the report to this file")
+	show := flag.String("show", "", "print the table of a report that exists already, and do nothing else")
 	flag.Parse()
+	if *show != "" {
+		return showReport(*show)
+	}
 
 	rep := &report{Begun: time.Now().UTC(), Model: *model, Note: *note, Modes: map[cut.Mode]count{}, Settings: map[string]any{
 		"cuts": *cuts, "parallel": *parallel, "quiet_seconds": quiet.Seconds(), "max_tokens": *maxTokens,
@@ -262,6 +266,22 @@ func run() error {
 		return errors.New("stopped before the end")
 	}
 	if wrong := print(rep); wrong > 0 {
+		return fmt.Errorf("%d answers are wrong", wrong)
+	}
+	return nil
+}
+
+// showReport prints a report from a file.
+func showReport(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var rep report
+	if err := json.Unmarshal(data, &rep); err != nil {
+		return err
+	}
+	if wrong := print(&rep); wrong > 0 {
 		return fmt.Errorf("%d answers are wrong", wrong)
 	}
 	return nil

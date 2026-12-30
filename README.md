@@ -7,9 +7,9 @@ budget and a fair share of the servers, and keeps a conversation on the server t
 dies in the middle of an answer, another one continues it from the last token, even within a tool call. The client gets
 one unbroken answer.
 
-**Status: it works in tests, and nobody uses it yet.** It has been tested with recorded answers and with vLLM's own server
-code, but not yet with a real model on a GPU. How fast and how fair it is under load has not been measured. It runs as one
-program. Kubernetes, scaling, and metrics are not there.
+**Status: it works in tests, and nobody uses it yet.** A real model on a GPU has completed all broken answers, see
+[the results](#results). How fast and how fair the gateway is under load has not been measured. It runs as one program.
+Kubernetes, scaling, and metrics are not there.
 
 ## What happens to a request
 
@@ -96,6 +96,31 @@ every format that vLLM can read. Before it sends anything, it checks that the pa
 already has. As long as no server dies, events pass through as they are.
 
 [DECISIONS.md](DECISIONS.md) has the reasons, the alternatives, and the traps on the way.
+
+## Results
+
+Two vLLM 0.32 servers with Qwen3-Coder-30B-A3B-Instruct-FP8 on one H200. Ten questions of a coding agent, whose answers were
+broken after every event, or 300 times if they were long. Then the other server had to complete them.
+`./cutcheck -show results/cut-answers-h200.json` prints this table.
+
+| | Answers | Right |
+|---|---|---|
+| Without a break | 80 | 80 |
+| Broken in the text | 361 | 361 |
+| Broken in a tool call | 647 | 647 |
+| Broken twice | 240 | 240 |
+| Broken, at the usual temperature of the model | 240 | 240 |
+| Running in a tool call when their server was killed | 24 | 24 |
+| *Control: broken in a tool call, continued from the text* | *379* | *10* |
+
+Right means that the answer is complete, and that text and calls are what the second parser of vLLM finds in the same
+tokens. If the tokens are the same as without a break, the rest has to be the same too. That was the case for 245 of the
+647 answers that broke in a tool call. The others differ in their words, as they do on a GPU without any break: only 33 of
+the 80 unbroken answers had the same tokens as the first one. All calls had valid arguments of the right types.
+
+These are 1,512 broken answers without a mistake, but to ten questions, from one model with one format of tool calls. One
+question asks for a file that contains the text `</parameter>`. The model wrote it, and the parser of vLLM 0.32 ended the
+value there, with and without a break.
 
 ## What it does not do
 
