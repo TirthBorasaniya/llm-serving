@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/TirthBorasaniya/llm-serving/internal/fakevllm"
+	"github.com/TirthBorasaniya/llm-serving/internal/redis/redistest"
 	"github.com/TirthBorasaniya/llm-serving/internal/relay"
 	"github.com/TirthBorasaniya/llm-serving/internal/sse"
 	"github.com/TirthBorasaniya/llm-serving/internal/vllm"
@@ -121,7 +122,10 @@ func open(t *testing.T, change func(*Config), machines ...*machine) string {
 	if change != nil {
 		change(&c)
 	}
-	g := New(&c, slog.New(slog.DiscardHandler))
+	g, err := New(&c, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
 	g.every = 20 * time.Millisecond
 	ctx, stop := context.WithCancel(context.Background())
 	ended := make(chan struct{})
@@ -254,6 +258,44 @@ func TestBudget(t *testing.T) {
 	}
 	if got := ask(t, url, "blue", "", recordings[0].Request); got.finish != "tool_calls" {
 		t.Errorf("the other team got %v", got)
+	}
+}
+
+// Two gateways share a budget, and one that starts again still knows it. If Redis is down, the agents go on.
+func TestBudgetInRedis(t *testing.T) {
+	store := redistest.Start(t)
+	m := newMachine(t)
+	run := fmt.Sprint(time.Now().UnixNano())
+	start := func() string {
+		return open(t, func(c *Config) {
+			c.Gateways, c.Redis = 2, store.URL
+			c.RedisPassword = store.Password
+			c.Teams[0].DailyTokens = 500
+			for i := range c.Teams {
+				// Another run of this test can have left its counts.
+				c.Teams[i].Name += run
+			}
+		}, m)
+	}
+	one, two := start(), start()
+	if got := ask(t, one, "red", "", recordings[0].Request); got.finish != "tool_calls" {
+		t.Errorf("the first request got %v", got)
+	}
+	for name, url := range map[string]string{"the other gateway": two, "a gateway that starts again": start()} {
+		if got := ask(t, url, "red", "", recordings[0].Request); got.status != http.StatusTooManyRequests {
+			t.Errorf("%s does not know that the budget is used up: %v", name, got)
+		}
+	}
+	store.Down()
+	if got := ask(t, two, "blue", "", recordings[0].Request); got.finish != "tool_calls" {
+		t.Errorf("without Redis, a request got %v", got)
+	}
+	if got := ask(t, two, "red", "", recordings[0].Request); got.status != http.StatusTooManyRequests {
+		t.Errorf("without Redis, the gateway forgets that the budget is used up: %v", got)
+	}
+	store.Up()
+	if got := ask(t, one, "red", "", recordings[0].Request); got.status != http.StatusTooManyRequests {
+		t.Errorf("after a restart of Redis, the budget is there again: %v", got)
 	}
 }
 
@@ -403,6 +445,8 @@ func TestConfig(t *testing.T) {
 		"a team twice":      `{"servers": ["http://a"], "teams": [` + team + `, ` + team + `]}`,
 		"a key, not a hash": `{"servers": ["http://a"], "teams": [{"name": "a", "key_sha256": "secret"}]}`,
 		"no room":           `{"servers": ["http://a"], "teams": [` + team + `], "server": {"answers": -1}}`,
+		"no budgets":        `{"servers": ["http://a"], "teams": [` + team + `], "gateways": 2}`,
+		"a password":        `{"servers": ["http://a"], "teams": [` + team + `], "redis": "redis://:secret@a"}`,
 		"a free cache":      `{"servers": ["http://a"], "teams": [` + team + `], "count": {"cached": 0}}`,
 	} {
 		if _, err := parse([]byte(data)); err == nil {

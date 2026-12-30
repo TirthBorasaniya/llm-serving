@@ -19,6 +19,7 @@ import (
 
 	"github.com/TirthBorasaniya/llm-serving/internal/budget"
 	"github.com/TirthBorasaniya/llm-serving/internal/dispatch"
+	"github.com/TirthBorasaniya/llm-serving/internal/redis"
 	"github.com/TirthBorasaniya/llm-serving/internal/relay"
 	"github.com/TirthBorasaniya/llm-serving/internal/vllm"
 )
@@ -26,6 +27,8 @@ import (
 const (
 	checkEvery = 2 * time.Second
 	checkLimit = 2 * time.Second
+	// Every request waits for Redis twice, so it must not take long.
+	redisLimit = 250 * time.Millisecond
 	// A server has forgotten a session after this time, because others have filled its cache.
 	sessionLife = time.Hour
 )
@@ -39,6 +42,7 @@ type Gateway struct {
 	servers  []string
 	teams    map[string]string // by the hash of the key
 	budget   *budget.Budget
+	shared   *budget.Shared // the counts of the budgets, if they are in Redis
 	dispatch *dispatch.Dispatcher
 	relay    *relay.Relay
 	mux      *http.ServeMux
@@ -47,7 +51,7 @@ type Gateway struct {
 }
 
 // New returns a Gateway. It accepts requests at once, but they wait until Run has found a server that works.
-func New(c *Config, log *slog.Logger) *Gateway {
+func New(c *Config, log *slog.Logger) (*Gateway, error) {
 	g := &Gateway{log: log, servers: c.Servers, teams: map[string]string{}, mux: http.NewServeMux(), doubts: map[string]chan struct{}{}, every: checkEvery}
 	weights, limits := map[string]float64{}, map[string]float64{}
 	for _, team := range c.Teams {
@@ -60,9 +64,18 @@ func New(c *Config, log *slog.Logger) *Gateway {
 	for _, server := range c.Servers {
 		g.doubts[server] = make(chan struct{}, 1)
 	}
-	g.budget = budget.New(limits)
+	counts := budget.Memory()
+	if c.Redis != "" {
+		client, err := redis.New(c.Redis, c.RedisPassword, redisLimit)
+		if err != nil {
+			return nil, err
+		}
+		g.shared = budget.InRedis(client, log)
+		counts = g.shared
+	}
+	g.budget = budget.New(limits, counts)
 	g.dispatch = dispatch.New(dispatch.Settings{
-		Answers: c.Server.Answers, Tokens: c.Server.Tokens, Speed: c.Server.Speed,
+		Answers: max(c.Server.Answers/c.Gateways, 1), Tokens: max(c.Server.Tokens/c.Gateways, 1), Speed: c.Server.Speed,
 		Cached: c.Count.Cached, Written: c.Count.Written,
 		MaxWait: c.Limits.Wait.Duration(), MaxWaiting: c.Limits.Waiting, MaxServers: c.Limits.Servers,
 	}, c.Servers, weights, g.doubt)
@@ -74,7 +87,7 @@ func New(c *Config, log *slog.Logger) *Gateway {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 	})
-	return g
+	return g, nil
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) { g.mux.ServeHTTP(w, r) }
@@ -94,18 +107,19 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	session := session(r, q)
 	ticket := g.dispatch.Enter(team, team+"/"+session, len(q.Field("messages"))+len(q.Field("tools")))
-	if err := g.budget.Open(team, ticket.Work()); err != nil {
+	entry, err := g.budget.Open(team, ticket.Work())
+	if err != nil {
 		var exhausted *budget.Exhausted
 		errors.As(err, &exhausted)
 		g.log.Info("a request was refused", "team", team, "error", err)
 		refuse(w, &relay.Problem{Status: http.StatusTooManyRequests, Message: err.Error(), RetryAfter: exhausted.Wait})
 		return
 	}
-	// Whatever happens, nothing stays set aside.
+	// Whatever happens, the estimate is replaced.
 	var used relay.Used
 	defer func() {
 		work := ticket.Close(used)
-		g.budget.Close(team, ticket.Work(), work)
+		g.budget.Close(entry, work)
 		g.log.Info("an answer has ended", "team", team, "session", session[:12], "complete", used.Complete,
 			"prompt", used.Prompt, "cached", used.Cached, "written", used.Written, "counts", int(work),
 			"waited_ms", ticket.Waited().Milliseconds(), "took_ms", time.Since(begun).Milliseconds())
@@ -165,9 +179,15 @@ func hash(parts ...[]byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Run checks the servers until the context ends.
+// Run checks the servers and keeps the budgets in Redis complete, until the context ends.
 func (g *Gateway) Run(ctx context.Context) {
 	var group sync.WaitGroup
+	if g.shared != nil {
+		group.Go(func() {
+			g.shared.Run(ctx)
+			g.shared.Settle()
+		})
+	}
 	for _, server := range g.servers {
 		group.Go(func() { g.watch(ctx, server) })
 	}

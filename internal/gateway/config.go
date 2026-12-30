@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/TirthBorasaniya/llm-serving/internal/redis"
 )
 
 // Config is the configuration of a gateway.
@@ -17,6 +19,12 @@ type Config struct {
 	Listen  string   `json:"listen"`
 	Servers []string `json:"servers"` // base URLs
 	Teams   []Team   `json:"teams"`
+	// Gateways is how many gateways share the servers. Each one uses its part of the room, because it does not know what
+	// the others do.
+	Gateways int `json:"gateways"`
+	// Redis has the budgets, such as redis://redis:6379/0. Without it, they are in memory. The password comes separately.
+	Redis         string `json:"redis"`
+	RedisPassword string `json:"-"`
 	// Server is what one vLLM server can do. All of them are the same.
 	Server struct {
 		Answers int     `json:"answers"`                // that it writes at the same time
@@ -66,7 +74,7 @@ func Load(path string) (*Config, error) {
 }
 
 func parse(data []byte) (*Config, error) {
-	c := &Config{Listen: ":8080"}
+	c := &Config{Listen: ":8080", Gateways: 1}
 	// An H200 with a model of 30 GB has room for about a million tokens. How fast it reads and writes was measured with
 	// another model of that size, or published by others, so these numbers should be replaced by measured ones.
 	c.Server.Answers, c.Server.Tokens, c.Server.Speed = 32, 1_000_000, 28_000
@@ -96,6 +104,12 @@ func (c *Config) check() error {
 		require(err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "", "%q is not the URL of a server", server)
 		require(!seen[c.Servers[i]], "the server %s is there twice", c.Servers[i])
 		seen[c.Servers[i]] = true
+	}
+	require(c.Gateways > 0, "gateways has to be positive")
+	require(c.Gateways == 1 || c.Redis != "", "several gateways need redis, because they share the budgets")
+	if c.Redis != "" {
+		_, err := redis.New(c.Redis, "", redisLimit)
+		require(err == nil, "%v", err)
 	}
 	require(len(c.Teams) > 0, "there are no teams")
 	for i := range c.Teams {

@@ -2,6 +2,8 @@
 //
 //	gateway -config gateway.json
 //	gateway -new-key
+//
+// The password of Redis, if it has one, comes from the environment variable REDIS_PASSWORD.
 package main
 
 import (
@@ -15,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -42,10 +45,19 @@ func run(path string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	g := gateway.New(config, log)
-	checks, stopChecks := context.WithCancel(context.Background())
-	defer stopChecks()
-	go g.Run(checks)
+	config.RedisPassword = os.Getenv("REDIS_PASSWORD")
+	g, err := gateway.New(config, log)
+	if err != nil {
+		return err
+	}
+	// The checks go on until the last answer has ended.
+	background, stopBackground := context.WithCancel(context.Background())
+	var group sync.WaitGroup
+	group.Go(func() { g.Run(background) })
+	defer func() {
+		stopBackground()
+		group.Wait()
+	}()
 
 	server := &http.Server{Addr: config.Listen, Handler: g, ReadHeaderTimeout: 10 * time.Second}
 	stopped, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
