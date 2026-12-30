@@ -62,8 +62,13 @@ func run(path string, log *slog.Logger) error {
 	server := &http.Server{Addr: config.Listen, Handler: g, ReadHeaderTimeout: 10 * time.Second}
 	stopped, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ended := make(chan error, 1)
+	ended := make(chan error, 2)
 	go func() { ended <- server.ListenAndServe() }()
+	if config.Metrics != "" {
+		numbers := &http.Server{Addr: config.Metrics, Handler: g.Metrics(), ReadHeaderTimeout: 10 * time.Second}
+		go func() { ended <- numbers.ListenAndServe() }()
+		defer numbers.Close()
+	}
 	log.Info("the gateway is ready", "listen", config.Listen, "servers", config.Servers)
 	select {
 	case err := <-ended:

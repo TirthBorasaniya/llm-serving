@@ -1,5 +1,6 @@
 {
   "listen": ":8080",
+  "metrics_listen": ":8081",
   "servers": ["http://vllm-0:8000", "http://vllm-1:8000"],
   "gateways": 2,
   "redis": "redis://redis:6379/0",

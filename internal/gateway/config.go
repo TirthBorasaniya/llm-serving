@@ -17,7 +17,8 @@ import (
 // Config is the configuration of a gateway.
 type Config struct {
 	Listen  string   `json:"listen"`
-	Servers []string `json:"servers"` // base URLs
+	Metrics string   `json:"metrics_listen"` // no metrics if it is missing
+	Servers []string `json:"servers"`        // base URLs
 	Teams   []Team   `json:"teams"`
 	// Gateways is how many gateways share the servers. Each one uses its part of the room, because it does not know what
 	// the others do.

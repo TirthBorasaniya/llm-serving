@@ -16,7 +16,8 @@ import (
 type answer struct {
 	request *Request
 	w       http.ResponseWriter
-	begun   bool // the client has got something
+	begun   bool      // the client has got something
+	first   time.Time // when it got the first word
 
 	patience time.Duration // with the client
 
@@ -62,7 +63,7 @@ func (a *answer) stuck() error {
 
 // used returns the work that the answer has taken so far. What a second server had to read again is not in it.
 func (a *answer) used() Used {
-	u := Used{Prompt: len(a.prompt), Cached: -1, Written: len(a.tokens), Complete: a.complete()}
+	u := Used{Prompt: len(a.prompt), Cached: -1, Written: len(a.tokens), Complete: a.complete(), First: a.first}
 	if a.usage != nil {
 		u.Prompt, u.Written = a.usage.PromptTokens, max(a.usage.CompletionTokens, len(a.tokens))
 		if d := a.usage.Details; d != nil && d.CachedTokens != nil {
@@ -88,8 +89,9 @@ func (a *answer) pass(chunk *vllm.Chunk, event []byte) error {
 	if a.prompt == nil {
 		a.id, a.created, a.model, a.prompt = chunk.ID, chunk.Created, chunk.Model, chunk.PromptTokenIDs
 	}
-	ended := 0
+	ended, words := 0, false
 	for _, choice := range chunk.Choices {
+		words = words || choice.Delta.Content != "" || choice.Delta.Reasoning != "" || len(choice.Delta.ToolCalls) > 0
 		a.blind = a.blind || len(choice.TokenIDs) == 0 && choice.Delta.Role == "" && !choice.Delta.Empty()
 		a.tokens = append(a.tokens, choice.TokenIDs...)
 		a.sent.Add(&choice.Delta)
@@ -117,6 +119,9 @@ func (a *answer) pass(chunk *vllm.Chunk, event []byte) error {
 	}
 	// Only now does the client have it.
 	a.finished += ended
+	if words && a.first.IsZero() {
+		a.first = time.Now()
+	}
 	return nil
 }
 
@@ -184,6 +189,9 @@ func (a *answer) add(parsed *vllm.Choice) error {
 	}
 	if finish != nil {
 		a.finished++
+	}
+	if !rest.Empty() && a.first.IsZero() {
+		a.first = time.Now()
 	}
 	return nil
 }
@@ -270,7 +278,7 @@ func (a *answer) write(text string) error {
 		err = control.Flush()
 	}
 	if err != nil {
-		return final{err}
+		return final{fmt.Errorf("%w: %w", ErrLeft, err)}
 	}
 	return nil
 }

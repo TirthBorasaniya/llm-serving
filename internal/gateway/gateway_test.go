@@ -102,6 +102,12 @@ func (s slowly) FlushError() error {
 // open starts a gateway for two teams, whose keys are their names.
 func open(t *testing.T, change func(*Config), machines ...*machine) string {
 	t.Helper()
+	url, _ := openWithMetrics(t, change, machines...)
+	return url
+}
+
+func openWithMetrics(t *testing.T, change func(*Config), machines ...*machine) (string, http.Handler) {
+	t.Helper()
 	var c Config
 	data, err := json.Marshal(map[string]any{"teams": []Team{
 		{Name: "red", KeySHA256: hash([]byte("red"))}, {Name: "blue", KeySHA256: hash([]byte("blue"))},
@@ -139,7 +145,7 @@ func open(t *testing.T, change func(*Config), machines ...*machine) string {
 		stop()
 		<-ended
 	})
-	return server.URL
+	return server.URL, g.Metrics()
 }
 
 // result is what a client got.
@@ -388,6 +394,62 @@ func TestOnlyServerDies(t *testing.T) {
 				t.Errorf("without a server, the gateway says it is ready: %d", ready.StatusCode)
 			}
 		})
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	url, numbers := openWithMetrics(t, func(c *Config) {
+		c.Teams[0].DailyTokens, c.Server.Answers, c.Limits.Wait, c.Limits.BatchWait = 1e6, 1, 0.3, 0.1
+	}, m)
+	show := func() string {
+		w := httptest.NewRecorder()
+		numbers.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		return w.Body.String()
+	}
+	wait(t, "the server is up", func() bool { return strings.Contains(show(), `gateway_server_up{server="`+m.url()+`"} 1`) })
+	ask(t, url, "red", "", recordings[0].Request)
+	ask(t, url, "blue", "", []byte("{"))
+	ask(t, url, "green", "", recordings[0].Request)
+	var group sync.WaitGroup
+	group.Go(func() { ask(t, url, "red", "", recordings[1].Request) })
+	wait(t, "an answer runs", func() bool { return m.running.Load() == 1 })
+	flex := bytes.Replace(recordings[0].Request, []byte("{"), []byte(`{"service_tier": "flex", `), 1)
+	group.Go(func() { ask(t, url, "blue", "", flex) })
+	wait(t, "a request waits", func() bool {
+		return strings.Contains(show(), `gateway_waiting_requests{team="blue",batch="true"} 1`)
+	})
+	if text := show(); !strings.Contains(text, `gateway_running_answers{server="`+m.url()+`"} 1`) {
+		t.Errorf("no running answer is shown:\n%s", text)
+	}
+	m.die()
+	group.Wait()
+	text := show()
+	for _, line := range []string{
+		`gateway_requests_total{team="",batch="false",result="key"} 1`,
+		`gateway_requests_total{team="blue",batch="false",result="invalid"} 1`,
+		`gateway_requests_total{team="blue",batch="true",result="no_server"} 1`,
+		`gateway_requests_total{team="red",batch="false",result="complete"} 1`,
+		`gateway_requests_total{team="red",batch="false",result="no_server"} 1`,
+		`gateway_broken_answers_total{result="no_server"} 1`,
+		`gateway_tokens_total{team="red",kind="written"} `,
+		`gateway_first_word_seconds_count{batch="false"} `,
+		`gateway_wait_seconds_count{batch="true"} 1`,
+		`gateway_server_up{server="` + m.url() + `"} 0`,
+		`gateway_running_answers{server="` + m.url() + `"} 0`,
+		`gateway_waiting_requests{team="blue",batch="true"} 0`,
+		`gateway_budget_limit{team="red"} 1e+06`,
+	} {
+		if !strings.Contains(text, "\n"+line) {
+			t.Errorf("%s is missing", line)
+		}
+	}
+	if strings.Contains(text, `gateway_budget_limit{team="blue"}`) || strings.Contains(text, "gateway_redis_up") {
+		t.Error("there are numbers about things that do not exist")
+	}
+	if t.Failed() {
+		t.Log(text)
 	}
 }
 

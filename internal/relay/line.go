@@ -30,7 +30,12 @@ type Used struct {
 	Cached   int  // how many of them the server still had, or -1 if it did not say
 	Written  int  // tokens of the answer
 	Complete bool // the client has the whole answer
+	// First is when the client got the first word, or the first part of a call.
+	First time.Time
 }
+
+// ErrLeft means that the client has left before it had the whole answer.
+var ErrLeft = errors.New("the client has left")
 
 // Problem is an error that belongs to an HTTP status.
 type Problem struct {

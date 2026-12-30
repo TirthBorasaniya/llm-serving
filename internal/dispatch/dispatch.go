@@ -153,6 +153,47 @@ func (d *Dispatcher) Up() int {
 	return up
 }
 
+// Status is what happens at one moment.
+type Status struct {
+	Servers []ServerStatus
+	Waiting []WaitingStatus
+}
+
+// ServerStatus is how much a server has to do.
+type ServerStatus struct {
+	URL     string
+	Up      bool // it can get requests
+	Answers int
+	Tokens  int // that these answers can take
+}
+
+// WaitingStatus is how many requests of one kind wait in a team.
+type WaitingStatus struct {
+	Team     string
+	Batch    bool
+	Requests int
+	Tokens   int
+}
+
+// Status returns what happens at the moment.
+func (d *Dispatcher) Status() Status {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var status Status
+	for _, s := range d.servers {
+		status.Servers = append(status.Servers, ServerStatus{s.url, s.up, s.answers, s.tokens})
+	}
+	for _, t := range d.teams {
+		kinds := [2]WaitingStatus{people: {Team: t.name}, batch: {Team: t.name, Batch: true}}
+		for _, ticket := range t.waiting {
+			kinds[ticket.kind].Requests++
+			kinds[ticket.kind].Tokens += ticket.tokens()
+		}
+		status.Waiting = append(status.Waiting, kinds[:]...)
+	}
+	return status
+}
+
 // Forget drops the sessions that were not used since a time.
 func (d *Dispatcher) Forget(since time.Time) {
 	d.mu.Lock()

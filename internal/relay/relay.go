@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -47,7 +48,7 @@ func (r *Relay) Through(servers ...string) http.Handler {
 			_ = (&answer{w: w}).fail(err)
 			return
 		}
-		r.Answer(req.Context(), w, q, &list{servers})
+		_, _ = r.Answer(req.Context(), w, q, &list{servers})
 	})
 }
 
@@ -56,9 +57,9 @@ type final struct{ error }
 
 func (f final) Unwrap() error { return f.error }
 
-// Answer gets the answer to a request from the servers in line and passes it on. It returns what that has taken. Errors
-// of writing to the client are not reported to anybody, because it is the client that has left.
-func (r *Relay) Answer(ctx context.Context, w http.ResponseWriter, q *Request, line Line) Used {
+// Answer gets the answer to a request from the servers in line and passes it on. It returns what that has taken, and why
+// the client does not have the whole answer, if it does not. The client knows that already, unless it has left.
+func (r *Relay) Answer(ctx context.Context, w http.ResponseWriter, q *Request, line Line) (Used, error) {
 	a := &answer{request: q, w: w, patience: r.patience}
 	for {
 		turn, err := r.wait(ctx, a, line)
@@ -73,14 +74,17 @@ func (r *Relay) Answer(ctx context.Context, w http.ResponseWriter, q *Request, l
 				}
 			}
 		}
+		// If something cannot be written here, it is because the client has left.
 		switch {
-		case ctx.Err() != nil:
 		case a.complete():
+			err = nil
 			_ = a.close()
-		case err != nil:
+		case ctx.Err() != nil:
+			err = fmt.Errorf("%w: %w", ErrLeft, ctx.Err())
+		default:
 			_ = a.fail(err)
 		}
-		return a.used()
+		return a.used(), err
 	}
 }
 
@@ -151,7 +155,7 @@ func (r *Relay) whole(ctx context.Context, server string, a *answer) error {
 	// Without the number of tokens, the answer is still good.
 	_ = json.Unmarshal(data, &result)
 	a.usage = result.Usage
-	a.begun, a.whole = true, true
+	a.begun, a.whole, a.first = true, true, time.Now()
 	return reply(a.w, http.StatusOK, data)
 }
 

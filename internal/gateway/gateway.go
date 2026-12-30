@@ -46,6 +46,7 @@ type Gateway struct {
 	dispatch *dispatch.Dispatcher
 	relay    *relay.Relay
 	mux      *http.ServeMux
+	numbers  *numbers
 	doubts   map[string]chan struct{} // a server that should be checked at once
 	every    time.Duration            // between two checks
 }
@@ -81,6 +82,7 @@ func New(c *Config, log *slog.Logger) (*Gateway, error) {
 		MaxWaiting: c.Limits.Waiting, MaxServers: c.Limits.Servers,
 	}, c.Servers, weights, g.doubt)
 	g.relay = relay.New(vllm.NewClient(c.Limits.Start.Duration(), c.Limits.Quiet.Duration()), log)
+	g.numbers = g.measure(c)
 	g.mux.HandleFunc("POST /v1/chat/completions", g.chat)
 	g.mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	g.mux.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) {
@@ -97,12 +99,14 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	begun := time.Now()
 	team, found := g.team(r)
 	if !found {
+		g.numbers.refused(team, false, "key")
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		refuse(w, &relay.Problem{Status: http.StatusUnauthorized, Message: "this key belongs to no team"})
 		return
 	}
 	q, err := relay.ReadRequest(w, r)
 	if err != nil {
+		g.numbers.refused(team, team.Batch, "invalid")
 		refuse(w, err)
 		return
 	}
@@ -113,19 +117,23 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		var exhausted *budget.Exhausted
 		errors.As(err, &exhausted)
 		g.log.Info("a request was refused", "team", team.Name, "error", err)
+		g.numbers.refused(team, batch, "budget")
 		refuse(w, &relay.Problem{Status: http.StatusTooManyRequests, Message: err.Error(), RetryAfter: exhausted.Wait})
 		return
 	}
 	// Whatever happens, the estimate is replaced.
 	var used relay.Used
+	failure := errors.New("the gateway has failed")
 	defer func() {
 		work := ticket.Close(used)
 		g.budget.Close(entry, work)
-		g.log.Info("an answer has ended", "team", team.Name, "batch", batch, "session", session[:12], "complete", used.Complete,
-			"prompt", used.Prompt, "cached", used.Cached, "written", used.Written, "counts", int(work),
+		result := outcome(failure)
+		g.numbers.ended(team, batch, result, begun, used, ticket, work)
+		g.log.Info("an answer has ended", "team", team.Name, "batch", batch, "session", session[:12], "result", result,
+			"prompt", used.Prompt, "cached", used.Cached, "written", used.Written, "counts", int(work), "servers_lost", ticket.Lost(),
 			"waited_ms", ticket.Waited().Milliseconds(), "took_ms", time.Since(begun).Milliseconds())
 	}()
-	used = g.relay.Answer(r.Context(), w, q, ticket)
+	used, failure = g.relay.Answer(r.Context(), w, q, ticket)
 }
 
 func refuse(w http.ResponseWriter, err error) {

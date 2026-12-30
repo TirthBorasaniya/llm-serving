@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -43,7 +44,15 @@ func send(t *testing.T, body []byte, turns ...func(context.Context) (Turn, error
 		t.Fatal(err)
 	}
 	line, w := &script{turns: turns}, httptest.NewRecorder()
-	used := r.Answer(t.Context(), w, q, line)
+	begun := time.Now()
+	used, failure := r.Answer(t.Context(), w, q, line)
+	if used.Complete != (failure == nil) {
+		t.Errorf("used %+v, error %v", used, failure)
+	}
+	if used.Complete && used.First.Before(begun) {
+		t.Errorf("the first word came at %v, before the request at %v", used.First, begun)
+	}
+	used.First = time.Time{}
 	data, err := io.ReadAll(w.Result().Body)
 	if err != nil {
 		t.Fatal(err)
@@ -84,21 +93,21 @@ func TestUsed(t *testing.T) {
 		want   Used
 		failed []bool
 	}{
-		{"complete", read.Request, []func(context.Context) (Turn, error){at(s.good)}, Used{prompt, -1, written, true}, []bool{false}},
-		{"broken", read.Request, []func(context.Context) (Turn, error){at(broken), at(s.good)}, Used{prompt, -1, written, true}, []bool{true, false}},
+		{"complete", read.Request, []func(context.Context) (Turn, error){at(s.good)}, Used{Prompt: prompt, Cached: -1, Written: written, Complete: true}, []bool{false}},
+		{"broken", read.Request, []func(context.Context) (Turn, error){at(broken), at(s.good)}, Used{Prompt: prompt, Cached: -1, Written: written, Complete: true}, []bool{true, false}},
 		{
 			"broken and not completed", change(t, read.Request, map[string]any{"n": 2}),
-			[]func(context.Context) (Turn, error){at(broken)}, Used{prompt, -1, 19, false}, []bool{true},
+			[]func(context.Context) (Turn, error){at(broken)}, Used{Prompt: prompt, Cached: -1, Written: 19}, []bool{true},
 		},
 		{
 			"refused", []byte(`{"stream": true, "messages": [], "tools": []}`),
-			[]func(context.Context) (Turn, error){at(s.good)}, Used{0, -1, 0, false}, []bool{false},
+			[]func(context.Context) (Turn, error){at(s.good)}, Used{Cached: -1}, []bool{false},
 		},
 		{
 			"dead before the first word", read.Request,
 			[]func(context.Context) (Turn, error){at(s.broken + cut.Path(cut.Chat, cut.Reset, 0)), func(context.Context) (Turn, error) {
 				return Turn{}, &Problem{Status: http.StatusServiceUnavailable, Message: "no room"}
-			}}, Used{-1, -1, 0, false}, []bool{true},
+			}}, Used{Prompt: -1, Cached: -1}, []bool{true},
 		},
 	}
 	for _, test := range tests {
@@ -192,9 +201,9 @@ func TestClientLeavingIsNoFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		line := &script{turns: []func(context.Context) (Turn, error){at(first), at(s.good)}}
-		used := New(normal, slog.New(slog.DiscardHandler)).Answer(t.Context(), &leaving{httptest.NewRecorder(), 10}, q, line)
-		if used.Complete || line.failed[len(line.failed)-1] {
-			t.Errorf("used %+v, failed %v", used, line.failed)
+		used, err := New(normal, slog.New(slog.DiscardHandler)).Answer(t.Context(), &leaving{httptest.NewRecorder(), 10}, q, line)
+		if used.Complete || line.failed[len(line.failed)-1] || !errors.Is(err, ErrLeft) {
+			t.Errorf("used %+v, failed %v, error %v", used, line.failed, err)
 		}
 	}
 }
@@ -210,7 +219,8 @@ func TestClientDoesNotRead(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-		ended <- r.Answer(req.Context(), w, q, &list{[]string{s.endless(t)}})
+		used, _ := r.Answer(req.Context(), w, q, &list{[]string{s.endless(t)}})
+		ended <- used
 	}))
 	defer server.Close()
 	response, err := http.Post(server.URL, "application/json", strings.NewReader(`{"stream": true}`))
