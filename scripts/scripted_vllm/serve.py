@@ -17,6 +17,9 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+# Nothing is computed here, so vLLM must not look for a GPU. It ends with an error if it finds none.
+os.environ.setdefault("VLLM_TARGET_DEVICE", "cpu")
+
 from vllm import AsyncEngineArgs, envs
 from vllm.config import VllmConfig
 from vllm.engine.protocol import EngineClient
